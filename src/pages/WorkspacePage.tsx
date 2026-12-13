@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { EditorPane } from "../editor/EditorPane";
 import { editorCopy } from "../editor/copy";
 import { LayoutSettingsPanel } from "../editor/LayoutSettingsPanel";
+import { toSafeFileName } from "../lib/fileName";
 import { reorderSection } from "../lib/sectionConfigs";
 import { getThemePreset } from "../lib/themePresets";
 import { findResumeDocument } from "../state/resumeLibrary";
@@ -57,7 +58,7 @@ const pageCopy = {
     mobileHint: "实时 A4 预览",
     rename: "重命名",
     renameTitle: "重命名简历",
-    renameDesc: "名称只用于在简历库中区分，不会出现在 PDF 里。",
+    renameDesc: "名称用于在简历库中区分，也是导出 PDF 时的默认文件名，不会出现在简历内容里。",
     nameLabel: "简历名称",
     namePlaceholder: "例如：后端工程师 · 社招",
     save: "保存",
@@ -91,7 +92,8 @@ const pageCopy = {
     mobileHint: "Live A4 preview",
     rename: "Rename",
     renameTitle: "Rename resume",
-    renameDesc: "The name only distinguishes resumes in your library and never appears in the PDF.",
+    renameDesc:
+      "The name identifies the resume in your library and becomes the default PDF file name; it never appears in the resume content.",
     nameLabel: "Resume name",
     namePlaceholder: "e.g. Backend Engineer · Experienced",
     save: "Save",
@@ -247,6 +249,12 @@ const WorkspaceContent = ({ language }: { language: Language }) => {
     [sectionConfigs],
   );
 
+  // 「另存为 PDF」的默认文件名取自 document.title
+  const exportFileName = useMemo(
+    () => toSafeFileName(resumeName, language === "zh" ? "简历" : "Resume"),
+    [resumeName, language],
+  );
+
   const activateSection = useCallback((sectionId: ManagedSectionId) => {
     const target = editorSectionRefs.current[sectionId];
     const container = editorContainerRef.current;
@@ -369,8 +377,19 @@ const WorkspaceContent = ({ language }: { language: Language }) => {
   const handleContinuePrint = useCallback(() => {
     setPrintDialogOpen(false);
     // 等弹窗关闭（含退出动画）后再调起打印，避免把弹窗打进 PDF
-    window.setTimeout(() => window.print(), 250);
-  }, []);
+    window.setTimeout(() => {
+      const previousTitle = document.title;
+      const restoreTitle = () => {
+        document.title = previousTitle;
+        window.removeEventListener("afterprint", restoreTitle);
+      };
+
+      // 浏览器「另存为 PDF」默认以 document.title 作为文件名
+      document.title = exportFileName;
+      window.addEventListener("afterprint", restoreTitle);
+      window.print();
+    }, 250);
+  }, [exportFileName]);
 
   const openRenameDialog = useCallback(() => {
     setRenameValue(resumeName);
