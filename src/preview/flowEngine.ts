@@ -227,7 +227,6 @@ export const packFlowPages = (input: PackInput): FlowPage[] => {
           if (remaining > 1) {
             pending.unshift({
               ...block,
-              key: `${block.key}@rest${renderFrom + 1}`,
               spaceBefore: 0,
               renderFrom: renderFrom + 1,
               items: block.items,
@@ -239,7 +238,6 @@ export const packFlowPages = (input: PackInput): FlowPage[] => {
         placeListPart(block, renderFrom, renderFrom + count, sb, used);
         pending.unshift({
           ...block,
-          key: `${block.key}@rest${renderFrom + count}`,
           spaceBefore: 0,
           renderFrom: renderFrom + count,
           items: block.items,
