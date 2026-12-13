@@ -1,13 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
-import { Link, useSearchParams } from "react-router-dom";
-import { ArrowLeft, Printer } from "lucide-react";
+import { Link, useParams } from "react-router-dom";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  Eye,
+  FilePlus2,
+  FileText,
+  Loader2,
+  Pencil,
+  PenLine,
+  Printer,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { EditorPane } from "../editor/EditorPane";
-import { defaultSectionConfigs, reorderSection } from "../lib/sectionConfigs";
-import { getThemePreset, isThemeId } from "../lib/themePresets";
+import { reorderSection } from "../lib/sectionConfigs";
+import { findResumeDocument } from "../state/resumeLibrary";
 import { PreviewPane } from "../preview/PreviewPane";
-import { ResumeStateProvider, useResumeState } from "../state/resumeState";
+import { ResumeStateProvider, useResumeState, type SaveStatus } from "../state/resumeState";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,23 +29,34 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { BrandMark, LanguageSwitch, ModeSwitch } from "@/components/shell-controls";
-import type { Language, ManagedSectionId, SectionConfig } from "../types";
-
-const UI_STORAGE_KEY = "minimal-resume:ui";
-
-interface StoredUiState {
-  activeSectionId: ManagedSectionId | null;
-  sectionConfigs: SectionConfig[];
-}
+import { cn } from "@/lib/utils";
+import type { Language, ManagedSectionId } from "../types";
 
 const pageCopy = {
   zh: {
-    back: "返回选模板",
+    back: "返回简历库",
     sample: "载入示例",
     clear: "清空内容",
     export: "导出 PDF",
+    editorTab: "编辑",
+    previewTab: "预览",
+    mobileHint: "实时 A4 预览",
+    rename: "重命名",
+    renameTitle: "重命名简历",
+    renameDesc: "名称只用于在简历库中区分，不会出现在 PDF 里。",
+    nameLabel: "简历名称",
+    namePlaceholder: "例如：后端工程师 · 社招",
+    save: "保存",
+    saved: "已保存",
+    saving: "保存中…",
+    saveError: "保存失败",
+    notFoundTitle: "简历不存在",
+    notFoundDesc: "它可能已被删除。返回简历库看看其他简历。",
+    notFoundBack: "返回简历库",
     clearConfirmTitle: "清空全部内容？",
     clearConfirmBody: "将恢复为空白简历（保留当前模板与版式设置），此操作不可撤销。",
     cancel: "取消",
@@ -49,10 +72,25 @@ const pageCopy = {
     continuePrint: "继续打印",
   },
   en: {
-    back: "Back to Templates",
+    back: "Back to Library",
     sample: "Load Sample",
     clear: "Clear",
     export: "Export PDF",
+    editorTab: "Edit",
+    previewTab: "Preview",
+    mobileHint: "Live A4 preview",
+    rename: "Rename",
+    renameTitle: "Rename resume",
+    renameDesc: "The name only distinguishes resumes in your library and never appears in the PDF.",
+    nameLabel: "Resume name",
+    namePlaceholder: "e.g. Backend Engineer · Experienced",
+    save: "Save",
+    saved: "Saved",
+    saving: "Saving…",
+    saveError: "Save failed",
+    notFoundTitle: "Resume not found",
+    notFoundDesc: "It may have been deleted. Head back to your library to see the others.",
+    notFoundBack: "Back to Library",
     clearConfirmTitle: "Clear all content?",
     clearConfirmBody:
       "This restores a blank resume (keeping the current template and layout settings) and cannot be undone.",
@@ -72,70 +110,118 @@ const pageCopy = {
   },
 } satisfies Record<Language, Record<string, string>>;
 
-const defaultUiState = (): StoredUiState => ({
-  activeSectionId: "profile",
-  sectionConfigs: defaultSectionConfigs(),
-});
-
-const loadUiState = (): StoredUiState => {
-  try {
-    const raw = window.localStorage.getItem(UI_STORAGE_KEY);
-    if (!raw) {
-      return defaultUiState();
-    }
-
-    const parsed = JSON.parse(raw) as Partial<StoredUiState>;
-    const fallback = defaultSectionConfigs();
-    const nextConfigs = fallback.map((item) => {
-      const matched = parsed.sectionConfigs?.find((config) => config.id === item.id);
-      return matched ? { ...item, visible: matched.visible } : item;
-    });
-    const ordered = (parsed.sectionConfigs ?? [])
-      .map((config) => nextConfigs.find((item) => item.id === config.id))
-      .filter(Boolean) as SectionConfig[];
-
-    return {
-      activeSectionId: parsed.activeSectionId ?? "profile",
-      sectionConfigs: ordered.concat(
-        nextConfigs.filter((item) => !ordered.some((orderedItem) => orderedItem.id === item.id)),
-      ),
-    };
-  } catch {
-    return defaultUiState();
-  }
-};
-
 // Electron 等内嵌 WebView 的 window.print() 走系统原生打印通路，
 // 已知会输出空白页；导出必须引导到真实浏览器完成。
 const isEmbeddedWebview = (): boolean =>
   typeof navigator !== "undefined" && /electron/i.test(navigator.userAgent);
 
+const SaveStatusBadge = ({
+  status,
+  saved,
+  saving,
+  error,
+  className,
+}: {
+  status: SaveStatus;
+  saved: string;
+  saving: string;
+  error: string;
+  className?: string;
+}) => {
+  if (status === "saving") {
+    return (
+      <span
+        className={cn(
+          "flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground",
+          className,
+        )}
+      >
+        <Loader2 className="size-3 animate-spin" />
+        {saving}
+      </span>
+    );
+  }
+
+  if (status === "error") {
+    return (
+      <span
+        className={cn(
+          "flex shrink-0 items-center gap-1 text-[11px] font-medium text-destructive",
+          className,
+        )}
+      >
+        <AlertCircle className="size-3" />
+        {error}
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={cn(
+        "flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground",
+        className,
+      )}
+    >
+      <Check className="size-3 text-emerald-500" />
+      {saved}
+    </span>
+  );
+};
+
+const MissingResume = ({ language }: { language: Language }) => {
+  const copy = pageCopy[language];
+
+  return (
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-4 px-4 text-center">
+      <span className="flex size-14 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
+        <FileText className="size-6" />
+      </span>
+      <div>
+        <h1 className="text-xl font-semibold">{copy.notFoundTitle}</h1>
+        <p className="mt-1.5 text-sm text-muted-foreground">{copy.notFoundDesc}</p>
+      </div>
+      <Button asChild>
+        <Link to="/">
+          <ArrowLeft className="size-4" />
+          {copy.notFoundBack}
+        </Link>
+      </Button>
+    </main>
+  );
+};
+
 const WorkspaceContent = ({ language }: { language: Language }) => {
-  const { resume, dispatch, loadSample, clearResume } = useResumeState();
-  const [searchParams] = useSearchParams();
+  const {
+    resume,
+    loadSample,
+    clearResume,
+    sectionConfigs,
+    setSectionConfigs,
+    resumeName,
+    renameResume,
+    saveStatus,
+  } = useResumeState();
   const editorContainerRef = useRef<HTMLDivElement>(null);
   const editorSectionRefs = useRef<Partial<Record<ManagedSectionId, HTMLElement | null>>>({});
   const previewContainerRef = useRef<HTMLDivElement>(null);
-  const [{ activeSectionId, sectionConfigs }, setUiState] = useState(loadUiState);
+  const [activeSectionId, setActiveSectionId] = useState<ManagedSectionId | null>("profile");
+  const [mobilePane, setMobilePane] = useState<"editor" | "preview">("editor");
+  const [isDesktop, setIsDesktop] = useState(
+    () => window.matchMedia("(min-width: 1024px)").matches,
+  );
   const [printDialogOpen, setPrintDialogOpen] = useState(false);
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
+  const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
   const copy = pageCopy[language];
 
   useEffect(() => {
-    window.localStorage.setItem(
-      UI_STORAGE_KEY,
-      JSON.stringify({ activeSectionId, sectionConfigs } satisfies StoredUiState),
-    );
-  }, [activeSectionId, sectionConfigs]);
-
-  useEffect(() => {
-    const theme = searchParams.get("theme");
-    if (!isThemeId(theme) || theme === resume.theme.themeId) {
-      return;
-    }
-
-    dispatch({ type: "apply-theme", theme: getThemePreset(theme).values });
-  }, [dispatch, resume.theme.themeId, searchParams]);
+    const media = window.matchMedia("(min-width: 1024px)");
+    const onChange = () => setIsDesktop(media.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
 
   const visiblePreviewSections = useMemo(
     () => sectionConfigs.filter((item) => item.visible),
@@ -150,10 +236,7 @@ const WorkspaceContent = ({ language }: { language: Language }) => {
     const beforeTop = target?.getBoundingClientRect().top ?? null;
 
     flushSync(() => {
-      setUiState((current) => ({
-        ...current,
-        activeSectionId: current.activeSectionId === sectionId ? null : sectionId,
-      }));
+      setActiveSectionId((current) => (current === sectionId ? null : sectionId));
     });
 
     if (target && container && beforeTop !== null) {
@@ -172,62 +255,78 @@ const WorkspaceContent = ({ language }: { language: Language }) => {
   );
 
   const activateSectionFromPreview = useCallback((sectionId: ManagedSectionId) => {
-    // 先同步提交展开，再基于更新后的布局滚动定位，避免按旧布局滚动到内容尾部
+    const isWide = window.matchMedia("(min-width: 1024px)").matches;
+
+    // 先同步提交展开与面板切换，再基于更新后的布局滚动定位，避免按旧布局滚动到内容尾部
     flushSync(() => {
-      setUiState((current) => ({ ...current, activeSectionId: sectionId }));
+      setMobilePane("editor");
+      setActiveSectionId(sectionId);
     });
 
-    const container = editorContainerRef.current;
-    const target = editorSectionRefs.current[sectionId];
-    if (!container || !target) {
+    const scrollToSection = () => {
+      const container = editorContainerRef.current;
+      const target = editorSectionRefs.current[sectionId];
+      if (!container || !target) {
+        return;
+      }
+
+      const delta = target.getBoundingClientRect().top - container.getBoundingClientRect().top;
+      container.scrollTo({
+        top: Math.max(0, container.scrollTop + delta - 10),
+        behavior: "smooth",
+      });
+    };
+
+    if (isWide) {
+      scrollToSection();
       return;
     }
 
-    const delta = target.getBoundingClientRect().top - container.getBoundingClientRect().top;
-    container.scrollTo({
-      top: Math.max(0, container.scrollTop + delta - 10),
-      behavior: "smooth",
-    });
+    // 移动端刚从预览切回编辑，等待两帧让面板完成布局后再测量
+    requestAnimationFrame(() => requestAnimationFrame(scrollToSection));
   }, []);
 
-  const handleMoveSection = useCallback((sectionId: ManagedSectionId, direction: "up" | "down") => {
-    setUiState((current) => {
-      const currentIndex = current.sectionConfigs.findIndex((item) => item.id === sectionId);
-      const targetIndex = direction === "up" ? currentIndex - 1 : currentIndex + 1;
+  const handleMoveSection = useCallback(
+    (sectionId: ManagedSectionId, direction: "up" | "down") => {
+      setSectionConfigs((current) => {
+        const currentIndex = current.findIndex((item) => item.id === sectionId);
+        const targetIndex = direction === "up" ? currentIndex - 1 : currentIndex + 1;
 
-      if (currentIndex < 0 || targetIndex < 0 || targetIndex >= current.sectionConfigs.length) {
-        return current;
+        if (currentIndex < 0 || targetIndex < 0 || targetIndex >= current.length) {
+          return current;
+        }
+
+        const targetSectionId = current[targetIndex]?.id;
+        if (!targetSectionId) {
+          return current;
+        }
+
+        return reorderSection(current, sectionId, targetSectionId);
+      });
+    },
+    [setSectionConfigs],
+  );
+
+  const handleToggleSectionVisibility = useCallback(
+    (sectionId: ManagedSectionId) => {
+      if (sectionId === "profile") {
+        return;
       }
 
-      const targetSectionId = current.sectionConfigs[targetIndex]?.id;
-      if (!targetSectionId) {
-        return current;
-      }
-
-      return {
-        ...current,
-        sectionConfigs: reorderSection(current.sectionConfigs, sectionId, targetSectionId),
-      };
-    });
-  }, []);
-
-  const handleToggleSectionVisibility = useCallback((sectionId: ManagedSectionId) => {
-    if (sectionId === "profile") {
-      return;
-    }
-
-    setUiState((current) => {
-      const nextConfigs = current.sectionConfigs.map((item) =>
-        item.id === sectionId ? { ...item, visible: !item.visible } : item,
+      setSectionConfigs((current) =>
+        current.map((item) =>
+          item.id === sectionId ? { ...item, visible: !item.visible } : item,
+        ),
       );
-      const nextActive =
-        nextConfigs.find((item) => item.id === current.activeSectionId)?.visible === false
-          ? nextConfigs.find((item) => item.visible)?.id ?? "profile"
-          : current.activeSectionId;
 
-      return { activeSectionId: nextActive, sectionConfigs: nextConfigs };
-    });
-  }, []);
+      if (activeSectionId === sectionId) {
+        const nextActive =
+          sectionConfigs.find((item) => item.id !== sectionId && item.visible)?.id ?? "profile";
+        setActiveSectionId(nextActive);
+      }
+    },
+    [activeSectionId, sectionConfigs, setSectionConfigs],
+  );
 
   const handleExportPdf = useCallback(async () => {
     if (!isEmbeddedWebview()) {
@@ -254,6 +353,17 @@ const WorkspaceContent = ({ language }: { language: Language }) => {
     window.setTimeout(() => window.print(), 250);
   }, []);
 
+  const openRenameDialog = useCallback(() => {
+    setRenameValue(resumeName);
+    setRenameDialogOpen(true);
+  }, [resumeName]);
+
+  const handleRenameSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    renameResume(renameValue);
+    setRenameDialogOpen(false);
+  };
+
   const printTips = [
     copy.printTipTarget,
     copy.printTipMargins,
@@ -262,65 +372,179 @@ const WorkspaceContent = ({ language }: { language: Language }) => {
   ];
 
   return (
-    <main className="flex flex-col lg:h-dvh lg:overflow-hidden print:block print:h-auto print:overflow-visible">
-      <header className="app-chrome flex h-14 shrink-0 items-center justify-between gap-2 border-b bg-card/70 px-3 backdrop-blur print:hidden">
-        <div className="flex min-w-0 items-center gap-2">
+    <main className="flex h-dvh flex-col overflow-hidden print:block print:h-auto print:overflow-visible">
+      <header className="app-chrome relative z-20 flex h-14 shrink-0 items-center justify-between gap-2 border-b bg-background/80 px-3 backdrop-blur-md sm:px-4 print:hidden">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
           <BrandMark language={language} />
-          <Separator orientation="vertical" className="mx-1 h-5" />
-          <Button variant="ghost" size="sm" className="text-muted-foreground" asChild>
-            <Link to="/">
+          <Separator orientation="vertical" className="mx-1 hidden h-5 sm:block" />
+          <Button variant="ghost" size="sm" className="px-2 text-muted-foreground sm:px-3" asChild>
+            <Link to="/" aria-label={copy.back} title={copy.back}>
               <ArrowLeft className="size-3.5" />
-              {copy.back}
+              <span className="hidden sm:inline">{copy.back}</span>
             </Link>
           </Button>
+          <Separator orientation="vertical" className="mx-1 hidden h-5 lg:block" />
+          <div className="hidden min-w-0 items-center gap-1 lg:flex">
+            <span className="max-w-48 truncate text-sm font-medium">{resumeName}</span>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              onClick={openRenameDialog}
+              aria-label={copy.rename}
+              title={copy.rename}
+            >
+              <Pencil className="size-3" />
+            </Button>
+            <SaveStatusBadge
+              status={saveStatus}
+              saved={copy.saved}
+              saving={copy.saving}
+              error={copy.saveError}
+              className="ml-1"
+            />
+          </div>
         </div>
-        <div className="flex items-center gap-1">
-          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={loadSample}>
-            {copy.sample}
+        <div className="flex items-center gap-0.5 sm:gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="px-2 text-muted-foreground sm:px-3"
+            onClick={loadSample}
+            aria-label={copy.sample}
+            title={copy.sample}
+          >
+            <FilePlus2 className="size-3.5 sm:hidden" />
+            <span className="hidden sm:inline">{copy.sample}</span>
           </Button>
           <Button
             variant="ghost"
             size="sm"
-            className="text-muted-foreground hover:text-destructive"
+            className="px-2 text-muted-foreground hover:text-destructive sm:px-3"
             onClick={() => setClearDialogOpen(true)}
+            aria-label={copy.clear}
+            title={copy.clear}
           >
-            {copy.clear}
+            <Trash2 className="size-3.5 sm:hidden" />
+            <span className="hidden sm:inline">{copy.clear}</span>
           </Button>
-          <Separator orientation="vertical" className="mx-1 h-5" />
-          <div className="hidden items-center gap-2 sm:flex">
+          <Separator orientation="vertical" className="mx-1 hidden h-5 sm:block" />
+          <div className="hidden items-center gap-2 md:flex">
             <LanguageSwitch />
             <ModeSwitch />
             <Separator orientation="vertical" className="mx-1 h-5" />
           </div>
-          <Button size="sm" onClick={handleExportPdf}>
+          <Button size="sm" onClick={handleExportPdf} className="ml-1 shadow-sm shadow-primary/25">
             <Printer className="size-3.5" />
-            {copy.export}
+            <span className="hidden sm:inline">{copy.export}</span>
+            <span className="sm:hidden">PDF</span>
           </Button>
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row print:block">
-        <EditorPane
-          language={language}
-          resume={resume}
-          editorContainerRef={editorContainerRef}
-          registerEditorSectionRef={registerEditorSectionRef}
-          sectionConfigs={sectionConfigs}
-          activeSectionId={activeSectionId}
-          onSectionInteract={activateSection}
-          onMoveSection={handleMoveSection}
-          onToggleSectionVisibility={handleToggleSectionVisibility}
-        />
-        <div className="flex min-h-0 min-w-0 flex-1 print:block">
+      {/* 移动端：编辑 / 预览单面板切换；同时显示名称与保存状态 */}
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b bg-muted/40 px-3 py-2 lg:hidden print:hidden">
+        <div
+          className="flex rounded-lg border bg-background p-0.5 shadow-xs"
+          role="tablist"
+          aria-label={copy.mobileHint}
+        >
+          {[
+            { id: "editor" as const, label: copy.editorTab, icon: PenLine },
+            { id: "preview" as const, label: copy.previewTab, icon: Eye },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={mobilePane === item.id}
+              onClick={() => setMobilePane(item.id)}
+              className={cn(
+                "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+                mobilePane === item.id
+                  ? "bg-card text-foreground shadow-sm ring-1 ring-border"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <item.icon className="size-3.5" />
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex min-w-0 items-center gap-2">
+          <SaveStatusBadge
+            status={saveStatus}
+            saved={copy.saved}
+            saving={copy.saving}
+            error={copy.saveError}
+          />
+          <span className="truncate text-[11px] font-medium text-muted-foreground">
+            {resumeName}
+          </span>
+        </div>
+      </div>
+
+      <div className="flex min-h-0 flex-1 print:block">
+        <div
+          className={cn(
+            "min-h-0 w-full lg:flex lg:w-auto lg:shrink-0 print:block",
+            mobilePane === "editor" ? "flex" : "hidden lg:flex",
+          )}
+        >
+          <EditorPane
+            language={language}
+            resume={resume}
+            editorContainerRef={editorContainerRef}
+            registerEditorSectionRef={registerEditorSectionRef}
+            sectionConfigs={sectionConfigs}
+            activeSectionId={activeSectionId}
+            onSectionInteract={activateSection}
+            onMoveSection={handleMoveSection}
+            onToggleSectionVisibility={handleToggleSectionVisibility}
+          />
+        </div>
+        <div
+          className={cn(
+            "min-h-0 min-w-0 flex-1 print:block",
+            mobilePane === "preview" ? "flex" : "hidden lg:flex",
+          )}
+        >
           <PreviewPane
             language={language}
             resume={resume}
             previewContainerRef={previewContainerRef}
             orderedSections={visiblePreviewSections}
             onSectionInteract={activateSectionFromPreview}
+            isActive={isDesktop || mobilePane === "preview"}
           />
         </div>
       </div>
+
+      <Dialog open={renameDialogOpen} onOpenChange={setRenameDialogOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{copy.renameTitle}</DialogTitle>
+            <DialogDescription>{copy.renameDesc}</DialogDescription>
+          </DialogHeader>
+          <form className="flex flex-col gap-4" onSubmit={handleRenameSubmit}>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="resume-name">{copy.nameLabel}</Label>
+              <Input
+                id="resume-name"
+                value={renameValue}
+                onChange={(event) => setRenameValue(event.target.value)}
+                placeholder={copy.namePlaceholder}
+                autoFocus
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setRenameDialogOpen(false)}>
+                {copy.cancel}
+              </Button>
+              <Button type="submit">{copy.save}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={printDialogOpen} onOpenChange={setPrintDialogOpen}>
         <DialogContent className="sm:max-w-md">
@@ -371,8 +595,25 @@ const WorkspaceContent = ({ language }: { language: Language }) => {
   );
 };
 
-export const WorkspacePage = ({ language }: { language: Language }) => (
-  <ResumeStateProvider language={language}>
-    <WorkspaceContent language={language} />
-  </ResumeStateProvider>
-);
+export const WorkspacePage = ({ language }: { language: Language }) => {
+  const { resumeId } = useParams<{ resumeId: string }>();
+  const resumeDocument = useMemo(
+    () => (resumeId ? findResumeDocument(resumeId, language) : null),
+    [resumeId, language],
+  );
+
+  if (!resumeDocument) {
+    return <MissingResume language={language} />;
+  }
+
+  return (
+    <ResumeStateProvider
+      key={resumeDocument.id}
+      resumeId={resumeDocument.id}
+      language={language}
+      initialDocument={resumeDocument}
+    >
+      <WorkspaceContent language={language} />
+    </ResumeStateProvider>
+  );
+};

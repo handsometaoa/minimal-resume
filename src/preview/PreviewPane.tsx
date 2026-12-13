@@ -1,4 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ZoomIn, ZoomOut } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   parseMarkdown,
   renderMarkdown,
@@ -16,6 +18,8 @@ interface PreviewPaneProps {
   previewContainerRef: React.RefObject<HTMLDivElement | null>;
   orderedSections: SectionConfig[];
   onSectionInteract: (sectionId: PreviewSectionId) => void;
+  /** 移动端切换面板时，只有可见时才测量，避免 display:none 下量出 0 高度 */
+  isActive: boolean;
 }
 
 const densityClassMap = {
@@ -97,14 +101,19 @@ export const PreviewPane = ({
   previewContainerRef,
   orderedSections,
   onSectionInteract,
+  isActive,
 }: PreviewPaneProps) => {
   const { profile, theme } = resume;
   const labels = previewCopy[language];
   const themePreset = getThemePreset(theme.themeId);
   const measureLayerRef = useRef<HTMLDivElement>(null);
   const [displayScale, setDisplayScale] = useState(1);
+  const [zoom, setZoom] = useState(1);
   const [blockHeights, setBlockHeights] = useState<Record<string, number>>({});
   const [itemHeights, setItemHeights] = useState<Record<string, number>>({});
+  const effectiveScale = Math.min(1.5, Math.max(0.3, displayScale * zoom));
+  const updateZoom = (delta: number) =>
+    setZoom((current) => Math.min(1.5, Math.max(0.5, Number((current + delta).toFixed(2)))));
 
   const pageClassName = [
     "resume-page",
@@ -389,6 +398,10 @@ export const PreviewPane = ({
   }, [previewContainerRef]);
 
   useLayoutEffect(() => {
+    if (!isActive) {
+      return;
+    }
+
     const layer = measureLayerRef.current;
     if (!layer) {
       return;
@@ -412,7 +425,7 @@ export const PreviewPane = ({
 
     setBlockHeights(nextBlockHeights);
     setItemHeights(nextItemHeights);
-  }, [pageClassName, pageStyle, profileNode, flowBlocks]);
+  }, [isActive, pageClassName, pageStyle, profileNode, flowBlocks]);
 
   const pages = useMemo(
     () =>
@@ -443,22 +456,24 @@ export const PreviewPane = ({
     <section className="relative flex min-h-0 min-w-0 flex-1 print:block">
       <div
         ref={previewContainerRef}
-        className="bg-dots min-h-0 w-full flex-1 overflow-y-auto bg-muted/50 px-4 py-6 dark:bg-card/30 lg:px-8 print:overflow-visible print:bg-none print:bg-white print:p-0"
+        className="scrollbar-subtle bg-dots min-h-0 w-full flex-1 overflow-y-auto bg-muted/50 px-4 py-6 dark:bg-card/30 lg:px-8 print:overflow-visible print:bg-none print:bg-white print:p-0"
       >
         <div className="preview-pages mx-auto flex w-fit flex-col items-center gap-8 print:block print:w-auto">
           {pages.map((page, index) => (
             <article
               key={`page-${index}`}
               className="resume-page-sheet"
-              style={{ width: `${PAGE_WIDTH_PX * displayScale}px` }}
+              style={{ width: `${PAGE_WIDTH_PX * effectiveScale}px` }}
             >
-              <div className="resume-page-sheet__meta pb-1 text-[11px] uppercase tracking-[0.12em] text-muted-foreground print:hidden">
-                {buildPageLabel(language, index)}
+              <div className="resume-page-sheet__meta flex justify-center pb-1.5 print:hidden">
+                <span className="rounded-full border bg-card/80 px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground shadow-xs backdrop-blur">
+                  {buildPageLabel(language, index, pages.length)}
+                </span>
               </div>
               <div className="resume-page-frame">
                 <div
                   className={pageClassName}
-                  style={{ ...pageStyle, transform: `scale(${displayScale})` } as CSSProperties}
+                  style={{ ...pageStyle, transform: `scale(${effectiveScale})` } as CSSProperties}
                 >
                   <div className="resume-page__pattern" aria-hidden="true">
                     <span />
@@ -509,6 +524,42 @@ export const PreviewPane = ({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* 缩放控制：随容器自动适配后再叠加用户缩放 */}
+      <div className="absolute bottom-4 right-4 z-20 flex items-center gap-0.5 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur print:hidden">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="rounded-full"
+          aria-label={labels.zoomOut}
+          title={labels.zoomOut}
+          disabled={zoom <= 0.5}
+          onClick={() => updateZoom(-0.1)}
+        >
+          <ZoomOut className="size-3.5" />
+        </Button>
+        <button
+          type="button"
+          className="min-w-11 rounded-full px-1 py-1 text-center text-[11px] font-medium tabular-nums text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          title={labels.zoomReset}
+          onClick={() => setZoom(1)}
+        >
+          {Math.round(effectiveScale * 100)}%
+        </button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="rounded-full"
+          aria-label={labels.zoomIn}
+          title={labels.zoomIn}
+          disabled={zoom >= 1.5}
+          onClick={() => updateZoom(0.1)}
+        >
+          <ZoomIn className="size-3.5" />
+        </Button>
       </div>
     </section>
   );

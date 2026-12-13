@@ -108,6 +108,15 @@ export interface SectionConfig {
   visible: boolean;
 }
 
+export interface ResumeDocument {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  data: ResumeData;
+  sectionConfigs: SectionConfig[];
+}
+
 export interface ThemePreset {
   id: ResumeThemeId;
   name: LocalizedText;

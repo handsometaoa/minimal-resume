@@ -24,6 +24,9 @@ export interface PreviewCopy {
   role: string;
   project: string;
   projectRole: string;
+  zoomIn: string;
+  zoomOut: string;
+  zoomReset: string;
 }
 
 export const previewCopy: Record<Language, PreviewCopy> = {
@@ -51,6 +54,9 @@ export const previewCopy: Record<Language, PreviewCopy> = {
     role: "岗位名称",
     project: "项目名称",
     projectRole: "负责角色",
+    zoomIn: "放大",
+    zoomOut: "缩小",
+    zoomReset: "恢复适应宽度",
   },
   en: {
     phone: "Phone",
@@ -76,8 +82,17 @@ export const previewCopy: Record<Language, PreviewCopy> = {
     role: "Role",
     project: "Project",
     projectRole: "Role",
+    zoomIn: "Zoom in",
+    zoomOut: "Zoom out",
+    zoomReset: "Fit to width",
   },
 };
 
-export const buildPageLabel = (language: Language, index: number): string =>
-  language === "zh" ? `第 ${index + 1} 页` : `Page ${index + 1}`;
+export const buildPageLabel = (
+  language: Language,
+  index: number,
+  total: number,
+): string =>
+  language === "zh"
+    ? `第 ${index + 1} 页 / 共 ${total} 页`
+    : `Page ${index + 1} of ${total}`;

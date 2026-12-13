@@ -22,6 +22,7 @@ export interface EditorCopy {
   addCustom: string;
   themeTitle: string;
   themeSubtitle: string;
+  stylePreset: string;
   themeColor: string;
   density: string;
   compact: string;
@@ -92,7 +93,8 @@ export const editorCopy: Record<Language, EditorCopy> = {
     addSkill: "新增技能标签",
     addCustom: "新增自定义模块",
     themeTitle: "版式微调",
-    themeSubtitle: "模板风格已选定，这里调整密度、间距与配色。",
+    themeSubtitle: "选择风格模板，再微调密度、间距与配色。",
+    stylePreset: "风格模板",
     themeColor: "主题色",
     density: "排版密度",
     compact: "紧凑",
@@ -161,7 +163,8 @@ export const editorCopy: Record<Language, EditorCopy> = {
     addSkill: "Add Skill",
     addCustom: "Add Custom Section",
     themeTitle: "Layout Settings",
-    themeSubtitle: "The template style is set — tune density, spacing, and colors here.",
+    themeSubtitle: "Pick a style, then fine-tune density, spacing, and colors.",
+    stylePreset: "Style preset",
     themeColor: "Accent Color",
     density: "Density",
     compact: "Compact",

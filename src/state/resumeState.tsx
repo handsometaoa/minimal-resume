@@ -1,37 +1,31 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
   useReducer,
+  useRef,
+  useState,
   type Dispatch,
   type PropsWithChildren,
+  type SetStateAction,
 } from "react";
-import { createId } from "../lib/ids";
-import { isThemeId, getThemePreset } from "../lib/themePresets";
+import { toast } from "sonner";
 import { createSampleResume } from "../lib/sampleResume";
+import { createBlankResume, createEmptyItem, normalizeResume, normalizeTheme } from "./resumeData";
+import { markResumeOpened, saveResumeDocument } from "./resumeLibrary";
 import type {
   CollectionKey,
-  CustomSection,
-  EducationItem,
-  ExperienceItem,
   Language,
   Profile,
-  ProjectItem,
   ResumeData,
+  ResumeDocument,
   ResumeTheme,
-  SkillItem,
+  SectionConfig,
 } from "../types";
 
-const STORAGE_KEY = "minimal-resume:data";
-
-type CollectionItemMap = {
-  education: EducationItem;
-  experience: ExperienceItem;
-  projects: ProjectItem;
-  skills: SkillItem;
-  customSections: CustomSection;
-};
+const AUTOSAVE_DELAY = 450;
 
 type Action =
   | { type: "reset"; payload: ResumeData }
@@ -48,143 +42,6 @@ type Action =
     }
   | { type: "remove-item"; collection: CollectionKey; id: string }
   | { type: "move-item"; collection: CollectionKey; id: string; direction: "up" | "down" };
-
-type LegacyTextListItem = {
-  bullets?: string[];
-  content?: string;
-};
-
-const normalizeMarkdownText = (value: unknown): string =>
-  typeof value === "string" ? value : "";
-
-const normalizeItemContent = <T extends LegacyTextListItem>(item: T): T & { content: string } => ({
-  ...item,
-  content:
-    typeof item.content === "string"
-      ? item.content
-      : Array.isArray(item.bullets)
-        ? item.bullets
-            .filter((bullet) => typeof bullet === "string" && bullet.trim())
-            .map((bullet) => `- ${bullet}`)
-            .join("\n")
-        : "",
-});
-
-const createEmptyProfile = (): Profile => ({
-  fullName: "",
-  title: "",
-  location: "",
-  phone: "",
-  email: "",
-  website: "",
-  age: "",
-  gender: "",
-  ethnicity: "",
-  politicalStatus: "",
-  currentStatus: "",
-  jobIntent: "",
-  summary: "",
-  avatarUrl: "",
-});
-
-const createEmptyItem = <T extends CollectionKey>(collection: T): CollectionItemMap[T] => {
-  switch (collection) {
-    case "education":
-      return {
-        id: createId("edu"),
-        school: "",
-        degree: "",
-        major: "",
-        dateRange: "",
-        details: "",
-      } as CollectionItemMap[T];
-    case "experience":
-      return {
-        id: createId("exp"),
-        company: "",
-        role: "",
-        location: "",
-        dateRange: "",
-        content: "",
-      } as CollectionItemMap[T];
-    case "projects":
-      return {
-        id: createId("proj"),
-        name: "",
-        role: "",
-        dateRange: "",
-        link: "",
-        content: "",
-      } as CollectionItemMap[T];
-    case "skills":
-      return {
-        id: createId("skill"),
-        name: "",
-        detail: "",
-      } as CollectionItemMap[T];
-    case "customSections":
-      return {
-        id: createId("custom"),
-        title: "",
-        content: "",
-      } as CollectionItemMap[T];
-  }
-};
-
-const normalizeProfile = (profile: Profile | undefined): Profile => ({
-  ...createEmptyProfile(),
-  ...profile,
-  summary: normalizeMarkdownText(profile?.summary),
-  avatarUrl: normalizeMarkdownText(profile?.avatarUrl),
-});
-
-const normalizeTheme = (theme: ResumeTheme | undefined): ResumeTheme => {
-  const preset = getThemePreset(isThemeId(theme?.themeId) ? theme.themeId : "classic").values;
-  return { ...preset, ...theme, themeId: preset.themeId };
-};
-
-const normalizeCollection = <T,>(items: unknown): T[] =>
-  (Array.isArray(items) ? items : []).filter(
-    (item): item is T => Boolean(item) && typeof item === "object",
-  );
-
-const normalizeResume = (resume: ResumeData): ResumeData => ({
-  profile: normalizeProfile(resume?.profile),
-  theme: normalizeTheme(resume?.theme),
-  education: normalizeCollection<EducationItem>(resume?.education).map((item) => ({
-    ...createEmptyItem("education"),
-    ...item,
-    details: normalizeMarkdownText(item.details),
-  })),
-  experience: normalizeCollection<ExperienceItem>(resume?.experience).map((item) => ({
-    ...createEmptyItem("experience"),
-    ...normalizeItemContent(item),
-  })),
-  projects: normalizeCollection<ProjectItem>(resume?.projects).map((item) => ({
-    ...createEmptyItem("projects"),
-    ...normalizeItemContent(item),
-  })),
-  skills: normalizeCollection<SkillItem>(resume?.skills).map((item) => ({
-    ...createEmptyItem("skills"),
-    ...item,
-  })),
-  customSections: normalizeCollection<CustomSection>(resume?.customSections).map((item) => ({
-    ...createEmptyItem("customSections"),
-    ...item,
-    content: normalizeMarkdownText(item.content),
-  })),
-});
-
-const createBlankResume = (language: Language, theme: ResumeTheme): ResumeData => ({
-  ...createSampleResume(language),
-  profile: createEmptyProfile(),
-  education: [],
-  experience: [],
-  projects: [],
-  skills: [],
-  customSections: [],
-  theme,
-});
 
 const moveInArray = <T,>(items: T[], index: number, direction: "up" | "down"): T[] => {
   const target = direction === "up" ? index - 1 : index + 1;
@@ -254,38 +111,152 @@ const reducer = (state: ResumeData, action: Action): ResumeData => {
   }
 };
 
-const loadInitialState = (language: Language): ResumeData => {
-  const raw = window.localStorage.getItem(STORAGE_KEY);
-  if (!raw) {
-    return createSampleResume(language);
-  }
-
-  try {
-    return normalizeResume(JSON.parse(raw) as ResumeData);
-  } catch {
-    return createSampleResume(language);
-  }
-};
+export type SaveStatus = "saved" | "saving" | "error";
 
 interface ResumeStateValue {
   resume: ResumeData;
   dispatch: Dispatch<Action>;
   loadSample: () => void;
   clearResume: () => void;
+  sectionConfigs: SectionConfig[];
+  setSectionConfigs: Dispatch<SetStateAction<SectionConfig[]>>;
+  resumeName: string;
+  renameResume: (name: string) => void;
+  saveStatus: SaveStatus;
 }
 
 const ResumeStateContext = createContext<ResumeStateValue | null>(null);
 
 interface ResumeStateProviderProps extends PropsWithChildren {
   language: Language;
+  resumeId: string;
+  initialDocument: ResumeDocument;
 }
 
-export const ResumeStateProvider = ({ children, language }: ResumeStateProviderProps) => {
-  const [resume, dispatch] = useReducer(reducer, language, loadInitialState);
+export const ResumeStateProvider = ({
+  children,
+  language,
+  resumeId,
+  initialDocument,
+}: ResumeStateProviderProps) => {
+  const [resume, dispatch] = useReducer(reducer, initialDocument.data);
+  const [sectionConfigs, setSectionConfigs] = useState<SectionConfig[]>(
+    initialDocument.sectionConfigs,
+  );
+  const [resumeName, setResumeName] = useState(initialDocument.name);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("saved");
+
+  const createdAtRef = useRef(initialDocument.createdAt);
+  const initialSnapshotRef = useRef({
+    data: initialDocument.data,
+    sectionConfigs: initialDocument.sectionConfigs,
+    name: initialDocument.name,
+  });
+  const draftRef = useRef({ resume, sectionConfigs, name: resumeName });
+  draftRef.current = { resume, sectionConfigs, name: resumeName };
+
+  const dirtyRef = useRef(false);
+  const timerRef = useRef<number | null>(null);
+  const errorToastRef = useRef(false);
+
+  const fallbackName = language === "zh" ? "未命名简历" : "Untitled Resume";
+
+  const persistDraft = useCallback(() => {
+    if (!dirtyRef.current) {
+      return;
+    }
+
+    const draft = draftRef.current;
+
+    try {
+      saveResumeDocument({
+        id: resumeId,
+        name: draft.name.trim() || fallbackName,
+        createdAt: createdAtRef.current,
+        updatedAt: Date.now(),
+        data: draft.resume,
+        sectionConfigs: draft.sectionConfigs,
+      });
+      dirtyRef.current = false;
+      errorToastRef.current = false;
+      setSaveStatus("saved");
+    } catch {
+      setSaveStatus("error");
+      if (!errorToastRef.current) {
+        errorToastRef.current = true;
+        toast.error(
+          language === "zh"
+            ? "保存失败：浏览器存储空间可能已满，建议先导出备份。"
+            : "Save failed: browser storage may be full. Export a backup first.",
+        );
+      }
+    }
+  }, [fallbackName, language, resumeId]);
+
+  const persistRef = useRef(persistDraft);
+  persistRef.current = persistDraft;
+
+  const scheduleSave = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    setSaveStatus("saving");
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      persistRef.current();
+    }, AUTOSAVE_DELAY);
+  }, []);
 
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(resume));
-  }, [resume]);
+    // StrictMode 会重复执行挂载 effect；用初始快照引用判断，避免仅打开简历就被标记为已修改
+    const initial = initialSnapshotRef.current;
+    if (
+      resume === initial.data &&
+      sectionConfigs === initial.sectionConfigs &&
+      resumeName === initial.name
+    ) {
+      return;
+    }
+
+    dirtyRef.current = true;
+    scheduleSave();
+
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [resume, sectionConfigs, resumeName, scheduleSave]);
+
+  useEffect(() => {
+    markResumeOpened(resumeId);
+  }, [resumeId]);
+
+  // 离开页面/切到后台时立即落盘，避免防抖窗口内的最后一次修改丢失
+  useEffect(() => {
+    const flush = () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      persistRef.current();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flush();
+      }
+    };
+
+    window.addEventListener("beforeunload", flush);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      window.removeEventListener("beforeunload", flush);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      flush();
+    };
+  }, []);
 
   const value = useMemo<ResumeStateValue>(
     () => ({
@@ -297,8 +268,13 @@ export const ResumeStateProvider = ({ children, language }: ResumeStateProviderP
           type: "reset",
           payload: createBlankResume(language, resume.theme),
         }),
+      sectionConfigs,
+      setSectionConfigs,
+      resumeName,
+      renameResume: (name) => setResumeName(name.trim() || fallbackName),
+      saveStatus,
     }),
-    [language, resume],
+    [resume, language, sectionConfigs, resumeName, saveStatus, fallbackName],
   );
 
   return <ResumeStateContext.Provider value={value}>{children}</ResumeStateContext.Provider>;

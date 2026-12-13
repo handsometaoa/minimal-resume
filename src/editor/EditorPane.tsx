@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useResumeState } from "../state/resumeState";
+import { themePresets } from "../lib/themePresets";
 import type {
   CollectionKey,
   CustomSection,
@@ -38,6 +39,7 @@ import {
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import { editorCopy, type EditorCopy } from "./copy";
 import { CollectionSection } from "./CollectionSection";
 import { LabeledField } from "./LabeledField";
@@ -171,15 +173,15 @@ export const EditorPane = ({
     setAvatarError("");
   };
 
-  const gridTwo = "grid grid-cols-2 gap-x-3 gap-y-3";
+  const gridTwo = "grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-x-3 sm:gap-y-3";
 
   return (
-    <aside className="app-chrome w-full shrink-0 border-b bg-muted/40 lg:h-full lg:w-[400px] lg:border-r lg:border-b-0 xl:w-[440px] print:hidden">
+    <aside className="app-chrome h-full w-full shrink-0 border-b bg-muted/40 lg:w-[400px] lg:border-r lg:border-b-0 xl:w-[440px] print:hidden">
       {/* grid 而非 flex：滚动容器内 flex 子项会被压缩，grid 行保持自然高度；
           overflow-anchor:none 禁用浏览器滚动锚定，由 WorkspacePage 显式补偿滚动 */}
       <div
         ref={editorContainerRef}
-        className="grid gap-3 p-3 [overflow-anchor:none] lg:h-full lg:overflow-y-auto"
+        className="scrollbar-subtle grid h-full gap-3 overflow-y-auto p-3 [overflow-anchor:none]"
       >
         {sectionConfigs.map((config, index) => {
           const isProfileSection = config.id === "profile";
@@ -342,7 +344,7 @@ export const EditorPane = ({
                         onChange={bindItem("education", item, "dateRange")}
                       />
                     </LabeledField>
-                    <div className="col-span-2">
+                    <div className="sm:col-span-2">
                       <LabeledField label={labels.details} hint={labels.markdownHint}>
                         <Textarea
                           rows={4}
@@ -514,6 +516,38 @@ export const EditorPane = ({
             </div>
           </div>
           <div className="flex flex-col gap-3 border-t px-4 py-4">
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-medium text-muted-foreground">
+                {labels.stylePreset}
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {themePresets.map((preset) => {
+                  const selected = resume.theme.themeId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() =>
+                        dispatch({ type: "apply-theme", theme: preset.values })
+                      }
+                      className={cn(
+                        "flex min-w-0 items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-[11px] transition-colors",
+                        selected
+                          ? "border-primary/40 bg-primary/5 font-medium text-primary ring-1 ring-primary/20"
+                          : "text-muted-foreground hover:border-primary/30 hover:bg-muted/50",
+                      )}
+                    >
+                      <span
+                        className="size-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: preset.values.accentColor }}
+                      />
+                      <span className="truncate">{preset.name[language]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <div className={gridTwo}>
               <LabeledField label={labels.themeColor}>
                 <input
