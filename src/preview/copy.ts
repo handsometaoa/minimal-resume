@@ -10,6 +10,7 @@ export interface PreviewCopy {
   ethnicity: string;
   politicalStatus: string;
   currentStatus: string;
+  preferredCity: string;
   jobIntent: string;
   profileName: string;
   profileTitle: string;
@@ -40,6 +41,7 @@ export const previewCopy: Record<Language, PreviewCopy> = {
     ethnicity: "民族",
     politicalStatus: "政治面貌",
     currentStatus: "当前状态",
+    preferredCity: "意向城市",
     jobIntent: "求职意向",
     profileName: "你的姓名",
     profileTitle: "求职岗位",
@@ -68,6 +70,7 @@ export const previewCopy: Record<Language, PreviewCopy> = {
     ethnicity: "Ethnicity",
     politicalStatus: "Political",
     currentStatus: "Availability",
+    preferredCity: "Preferred city",
     jobIntent: "Target",
     profileName: "Your Name",
     profileTitle: "Target Role",

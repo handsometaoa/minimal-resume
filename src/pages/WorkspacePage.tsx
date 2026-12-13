@@ -5,6 +5,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
+  ChevronDown,
   Eye,
   FilePlus2,
   FileText,
@@ -12,11 +13,15 @@ import {
   Pencil,
   PenLine,
   Printer,
+  Settings2,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { EditorPane } from "../editor/EditorPane";
+import { editorCopy } from "../editor/copy";
+import { LayoutSettingsPanel } from "../editor/LayoutSettingsPanel";
 import { reorderSection } from "../lib/sectionConfigs";
+import { getThemePreset } from "../lib/themePresets";
 import { findResumeDocument } from "../state/resumeLibrary";
 import { PreviewPane } from "../preview/PreviewPane";
 import { ResumeStateProvider, useResumeState, type SaveStatus } from "../state/resumeState";
@@ -31,6 +36,11 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { BrandMark, LanguageSwitch, ModeSwitch } from "@/components/shell-controls";
 import { cn } from "@/lib/utils";
@@ -194,6 +204,7 @@ const MissingResume = ({ language }: { language: Language }) => {
 const WorkspaceContent = ({ language }: { language: Language }) => {
   const {
     resume,
+    dispatch,
     loadSample,
     clearResume,
     sectionConfigs,
@@ -215,6 +226,14 @@ const WorkspaceContent = ({ language }: { language: Language }) => {
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const copy = pageCopy[language];
+  const editorLabels = editorCopy[language];
+
+  const resetTheme = () => {
+    dispatch({
+      type: "apply-theme",
+      theme: getThemePreset(resume.theme.themeId).values,
+    });
+  };
 
   useEffect(() => {
     const media = window.matchMedia("(min-width: 1024px)");
@@ -405,6 +424,48 @@ const WorkspaceContent = ({ language }: { language: Language }) => {
           </div>
         </div>
         <div className="flex items-center gap-0.5 sm:gap-1">
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="px-2 text-muted-foreground sm:px-3"
+                title={editorLabels.themeTitle}
+                aria-label={editorLabels.themeTitle}
+              >
+                <Settings2 className="size-3.5" />
+                <span className="hidden sm:inline">{editorLabels.themeTitle}</span>
+                <ChevronDown className="size-3" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-[min(400px,calc(100vw-2rem))] p-0">
+              <div className="flex items-start justify-between gap-3 border-b px-4 py-3">
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="flex items-center gap-2 text-sm font-semibold">
+                    <Settings2 className="size-3.5 text-primary" />
+                    {editorLabels.themeTitle}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {editorLabels.themeSubtitle}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  title={editorLabels.resetThemeHint}
+                  aria-label={editorLabels.resetThemeHint}
+                  onClick={resetTheme}
+                >
+                  {editorLabels.resetTheme}
+                </Button>
+              </div>
+              <div className="scrollbar-subtle max-h-[70vh] overflow-y-auto p-4">
+                <LayoutSettingsPanel language={language} />
+              </div>
+            </PopoverContent>
+          </Popover>
           <Button
             variant="ghost"
             size="sm"

@@ -1,5 +1,4 @@
 export type Language = "zh" | "en";
-export type Density = "compact" | "balanced" | "airy";
 export type PreviewSectionId =
   | "profile"
   | "education"
@@ -16,6 +15,7 @@ export type ResumeThemeId =
   | "creative"
   | "serif";
 export type AvatarStyle = "square" | "rounded";
+export type HeaderAlign = "left" | "center" | "right";
 
 export interface LocalizedText {
   zh: string;
@@ -25,13 +25,14 @@ export interface LocalizedText {
 export interface ResumeTheme {
   themeId: ResumeThemeId;
   accentColor: string;
-  density: Density;
   showAvatar: boolean;
-  showDividers: boolean;
   headingSize: string;
+  baseFontSize: string;
   infoLineHeight: string;
+  pageMargin: string;
   sectionSpacing: string;
   avatarStyle: AvatarStyle;
+  headerAlign: HeaderAlign;
 }
 
 export interface Profile {
@@ -46,6 +47,7 @@ export interface Profile {
   ethnicity: string;
   politicalStatus: string;
   currentStatus: string;
+  preferredCity: string;
   jobIntent: string;
   summary: string;
   avatarUrl: string;

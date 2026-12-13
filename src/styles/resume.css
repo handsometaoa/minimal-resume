@@ -49,7 +49,6 @@
   color: #000;
 
   --body-size: 14px;
-  --block-gap: 10px;
   --heading-size: 38px;
   --info-line-height: 1.75;
   --section-spacing: 18px;
@@ -60,10 +59,6 @@
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
-
-.density-compact { --body-size: 13px; --block-gap: 8px; }
-.density-balanced { --body-size: 14px; --block-gap: 10px; }
-.density-airy { --body-size: 15px; --block-gap: 14px; }
 
 .resume-page,
 .resume-page p,
@@ -104,15 +99,18 @@
   cursor: pointer;
 }
 
-/* 姓名区左右布局：文字居左，头像靠右（原版行为） */
-.resume-header__title-block {
+/* 基本信息主体：姓名 / 联系方式在左，头像始终靠右；个人简介在下方通栏 */
+.resume-header__main {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
 }
 
-.resume-header__title-text {
+.resume-header__text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   flex: 1;
   min-width: 0;
 }
@@ -126,16 +124,10 @@
   color: #111;
 }
 
-.resume-header__title {
-  margin: 8px 0 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--accent-color);
-}
-
 .resume-avatar {
   width: 88px;
   height: 112px;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   object-fit: cover;
@@ -151,13 +143,7 @@
   justify-content: flex-start;
   flex-wrap: wrap;
   gap: 6px 10px;
-  line-height: 1.5;
   color: #222;
-}
-
-/* 基本信息行的行距比正文更紧（覆盖全局 --info-line-height） */
-.resume-info-row span {
-  line-height: 1.5;
 }
 
 .resume-info-row span + span::before {
@@ -171,6 +157,25 @@
   max-width: 100%;
   color: #374151;
   text-align: left;
+}
+
+/* 基本信息对齐：头像保持右侧，姓名 / 联系方式跟随对齐；个人简介始终左对齐 */
+.resume-page--header-center .resume-header__text,
+.resume-page--header-center .resume-info-row {
+  text-align: center;
+}
+
+.resume-page--header-center .resume-info-row {
+  justify-content: center;
+}
+
+.resume-page--header-right .resume-header__text,
+.resume-page--header-right .resume-info-row {
+  text-align: right;
+}
+
+.resume-page--header-right .resume-info-row {
+  justify-content: flex-end;
 }
 
 /* ---- 流式分页块 ---- */
@@ -193,7 +198,12 @@
 }
 
 .resume-section__marker { width: 5px; height: 28px; background: #111; }
-.resume-section__bar h3 { margin: 0; font-size: 18px; font-weight: 700; color: #111; }
+.resume-section__bar h3 {
+  margin: 0;
+  font-size: calc(var(--body-size) * 1.28);
+  font-weight: 700;
+  color: #111;
+}
 
 .resume-entry {
   display: flex;
@@ -209,7 +219,7 @@
 }
 
 .resume-entry__title { display: flex; flex-wrap: wrap; gap: 6px; }
-.resume-entry__title strong { font-size: 16px; }
+.resume-entry__title strong { font-size: calc(var(--body-size) * 1.14); }
 .resume-entry__title span,
 .resume-entry__date,
 .resume-entry__location { color: #444; }
@@ -251,6 +261,11 @@
 .markdown-content ol { list-style: decimal; }
 
 .markdown-content li + li {
+  margin-top: 4px;
+}
+
+.markdown-content li > ul,
+.markdown-content li > ol {
   margin-top: 4px;
 }
 
@@ -357,7 +372,11 @@
     width: 210mm !important;
     max-width: none;
     margin: 0;
-    padding: 11mm 12mm 10mm 12mm;
+    padding:
+      var(--page-padding-top, 12mm)
+      var(--page-padding-right, 12mm)
+      var(--page-padding-bottom, 12mm)
+      var(--page-padding-left, 12mm);
     border-radius: 0;
     box-shadow: none;
     background: #fff;

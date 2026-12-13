@@ -28,6 +28,8 @@ export interface FlowBlock {
   keepWithNext: boolean;
   items?: FlowListItem[];
   itemGap?: number;
+  /** 列表是否为有序列表，跨页拆分时用于恢复正确的 ol/ul 容器 */
+  listOrdered?: boolean;
   /** 从第几个列表项开始渲染（拆分余量块 > 0） */
   renderFrom?: number;
   /** 翻页重试标记：新页首项仍放不下时强制放置一项，保证分页推进 */
@@ -56,8 +58,6 @@ export interface PackInput {
   heights: Record<string, number>;
   itemHeights: Record<string, number>;
   maxContentHeight: number;
-  /** 分隔线模式下相邻模块之间的额外间距 */
-  dividerGap: number;
 }
 
 const FALLBACK_BLOCK_HEIGHT = 40;
@@ -68,7 +68,7 @@ const FALLBACK_ITEM_HEIGHT = 24;
  * 跨页内容在新页顶部自动补齐模块栏与经历标题，保证上下文完整。
  */
 export const packFlowPages = (input: PackInput): FlowPage[] => {
-  const { blocks, heights, itemHeights, maxContentHeight, dividerGap } = input;
+  const { blocks, heights, itemHeights, maxContentHeight } = input;
 
   const barByGroup = new Map<string, FlowBlock>();
   const headerByEntry = new Map<string, FlowBlock>();
@@ -146,11 +146,7 @@ export const packFlowPages = (input: PackInput): FlowPage[] => {
 
   const effectiveSpaceBefore = (block: FlowBlock): number => {
     if (cur.height === 0 || lastWasBar) return 0;
-    let sb = block.spaceBefore;
-    if (block.kind === "section-bar" && lastGroup && lastGroup !== block.group) {
-      sb += dividerGap;
-    }
-    return sb;
+    return block.spaceBefore;
   };
 
   // keepWithNext 链的高度：自身 + 后续连续 keep 块 + 第一个非 keep 块。

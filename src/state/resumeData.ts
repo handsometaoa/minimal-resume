@@ -58,6 +58,7 @@ export const createEmptyProfile = (): Profile => ({
   ethnicity: "",
   politicalStatus: "",
   currentStatus: "",
+  preferredCity: "",
   jobIntent: "",
   summary: "",
   avatarUrl: "",
@@ -116,7 +117,26 @@ export const normalizeProfile = (profile: Profile | undefined): Profile => ({
 
 export const normalizeTheme = (theme: ResumeTheme | undefined): ResumeTheme => {
   const preset = getThemePreset(isThemeId(theme?.themeId) ? theme.themeId : "classic").values;
-  return { ...preset, ...theme, themeId: preset.themeId };
+  const headerAlign =
+    theme?.headerAlign === "center" || theme?.headerAlign === "right"
+      ? theme.headerAlign
+      : "left";
+  const baseFontSize = Number(theme?.baseFontSize);
+  const pageMargin = Number(theme?.pageMargin);
+  return {
+    ...preset,
+    ...theme,
+    themeId: preset.themeId,
+    headerAlign,
+    baseFontSize:
+      Number.isFinite(baseFontSize) && baseFontSize >= 10 && baseFontSize <= 20
+        ? String(baseFontSize)
+        : preset.baseFontSize,
+    pageMargin:
+      Number.isFinite(pageMargin) && pageMargin >= 6 && pageMargin <= 24
+        ? String(pageMargin)
+        : preset.pageMargin,
+  };
 };
 
 export const normalizeCollection = <T,>(items: unknown): T[] =>
