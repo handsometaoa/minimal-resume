@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AboutPage } from "./pages/AboutPage";
 import { HomePage } from "./pages/HomePage";
+import { ResumesPage } from "./pages/ResumesPage";
 import { WorkspacePage } from "./pages/WorkspacePage";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
@@ -19,9 +20,17 @@ const LANGUAGE_STORAGE_KEY = "minimal-resume:language";
 const MODE_STORAGE_KEY = "minimal-resume:mode";
 
 const navCopy = {
-  zh: { library: "我的简历", about: "关于" },
-  en: { library: "My Resumes", about: "About" },
+  zh: { home: "首页", library: "我的简历", about: "关于" },
+  en: { home: "Home", library: "My Resumes", about: "About" },
 } satisfies Record<Language, Record<string, string>>;
+
+const navLinkClass = ({ isActive }: { isActive: boolean }) =>
+  cn(
+    "rounded-md px-3 py-1.5 text-sm transition-colors",
+    isActive
+      ? "bg-muted font-medium text-foreground"
+      : "text-muted-foreground hover:text-foreground",
+  );
 
 const loadColorMode = (): ColorMode => {
   const saved = window.localStorage.getItem(MODE_STORAGE_KEY);
@@ -80,38 +89,59 @@ const SiteLayout = () => {
                 <BrandMark language={language} />
                 <nav className="hidden items-center gap-1 md:flex">
                   {[
-                    { to: "/", label: navCopy[language].library, end: true },
-                    { to: "/about", label: navCopy[language].about, end: false },
+                    { to: "/", label: navCopy[language].home, end: true },
+                    { to: "/resumes", label: navCopy[language].library, end: false },
                   ].map((item) => (
-                    <NavLink
-                      key={item.to}
-                      to={item.to}
-                      end={item.end}
-                      className={({ isActive }) =>
-                        cn(
-                          "rounded-md px-3 py-1.5 text-sm transition-colors",
-                          isActive
-                            ? "bg-muted font-medium text-foreground"
-                            : "text-muted-foreground hover:text-foreground",
-                        )
-                      }
-                    >
+                    <NavLink key={item.to} to={item.to} end={item.end} className={navLinkClass}>
                       {item.label}
                     </NavLink>
                   ))}
                 </nav>
               </div>
               <div className="flex shrink-0 items-center gap-2">
+                <NavLink
+                  to="/about"
+                  end
+                  className={({ isActive }) =>
+                    cn(navLinkClass({ isActive }), "hidden md:inline-flex")
+                  }
+                >
+                  {navCopy[language].about}
+                </NavLink>
+                <span className="hidden h-5 w-px bg-border md:block" />
                 <LanguageSwitch />
                 <ModeSwitch />
               </div>
+            </div>
+
+            {/* 移动端导航：首页 / 我的简历 / 关于 */}
+            <div className="border-t md:hidden">
+              <nav className="mx-auto grid w-full max-w-6xl grid-cols-3 gap-1 px-4 py-1.5">
+                {[
+                  { to: "/", label: navCopy[language].home, end: true },
+                  { to: "/resumes", label: navCopy[language].library, end: false },
+                  { to: "/about", label: navCopy[language].about, end: false },
+                ].map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    className={({ isActive }) =>
+                      cn(navLinkClass({ isActive }), "flex items-center justify-center")
+                    }
+                  >
+                    {item.label}
+                  </NavLink>
+                ))}
+              </nav>
             </div>
           </header>
         )}
 
         <Routes>
           <Route path="/" element={<HomePage language={language} />} />
-          <Route path="/workspace" element={<Navigate to="/" replace />} />
+          <Route path="/resumes" element={<ResumesPage language={language} />} />
+          <Route path="/workspace" element={<Navigate to="/resumes" replace />} />
           <Route
             path="/workspace/:resumeId"
             element={<WorkspacePage language={language} />}

@@ -182,7 +182,7 @@ const MissingResume = ({ language }: { language: Language }) => {
         <p className="mt-1.5 text-sm text-muted-foreground">{copy.notFoundDesc}</p>
       </div>
       <Button asChild>
-        <Link to="/">
+        <Link to="/resumes">
           <ArrowLeft className="size-4" />
           {copy.notFoundBack}
         </Link>
@@ -378,7 +378,7 @@ const WorkspaceContent = ({ language }: { language: Language }) => {
           <BrandMark language={language} />
           <Separator orientation="vertical" className="mx-1 hidden h-5 sm:block" />
           <Button variant="ghost" size="sm" className="px-2 text-muted-foreground sm:px-3" asChild>
-            <Link to="/" aria-label={copy.back} title={copy.back}>
+            <Link to="/resumes" aria-label={copy.back} title={copy.back}>
               <ArrowLeft className="size-3.5" />
               <span className="hidden sm:inline">{copy.back}</span>
             </Link>
