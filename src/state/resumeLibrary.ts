@@ -95,8 +95,126 @@ const normalizeStore = (
   return { version: LIBRARY_VERSION, lastOpenedId, documents };
 };
 
-export const persistLibrary = (store: ResumeLibraryStore): void => {
-  window.localStorage.setItem(LIBRARY_KEY, JSON.stringify(store));
+const MAX_AVATAR_LENGTH = 80_000;
+
+const isQuotaExceeded = (error: unknown): boolean =>
+  error instanceof DOMException &&
+  (error.name === "QuotaExceededError" ||
+    error.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+    error.code === 22 ||
+    error.code === 1014);
+
+const stripOversizedAvatars = (
+  store: ResumeLibraryStore,
+  minLength: number,
+): ResumeLibraryStore => {
+  let changed = false;
+  const documents = store.documents.map((document) => {
+    const avatar = document.data.profile.avatarUrl;
+    if (!avatar || avatar.length < minLength) {
+      return document;
+    }
+    changed = true;
+    return {
+      ...document,
+      data: {
+        ...document.data,
+        profile: { ...document.data.profile, avatarUrl: "" },
+      },
+    };
+  });
+  return changed ? { ...store, documents } : store;
+};
+
+let cachedRaw: string | null = null;
+let cachedStore: ResumeLibraryStore | null = null;
+let storageCleanupApplied = false;
+
+/** 读取并清除一次“已移除超大头像”的提示标记 */
+export const consumeStorageCleanup = (): boolean => {
+  const applied = storageCleanupApplied;
+  storageCleanupApplied = false;
+  return applied;
+};
+
+interface PersistLibraryOptions {
+  /** 读取时的规范化写入不主动移除头像，避免一打开页面就丢失用户头像 */
+  allowAvatarStrip?: boolean;
+}
+
+/**
+ * 写入简历库。空间不足时先释放旧值再重试；
+ * 仍不足则按大小逐级移除旧版超大头像，保证删除、重命名、新建等操作可完成。
+ */
+export const persistLibrary = (
+  store: ResumeLibraryStore,
+  options: PersistLibraryOptions = {},
+): ResumeLibraryStore => {
+  const { allowAvatarStrip = true } = options;
+  const previousRaw = window.localStorage.getItem(LIBRARY_KEY);
+  const restorePrevious = () => {
+    if (previousRaw === null) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(LIBRARY_KEY, previousRaw);
+    } catch {
+      // 旧数据仍无法写回时保持现状，避免覆盖其他键
+    }
+  };
+
+  let next = store;
+  let payload = JSON.stringify(next);
+
+  try {
+    window.localStorage.setItem(LIBRARY_KEY, payload);
+  } catch (error) {
+    if (!isQuotaExceeded(error)) {
+      throw error;
+    }
+
+    window.localStorage.removeItem(LIBRARY_KEY);
+    try {
+      window.localStorage.setItem(LIBRARY_KEY, payload);
+    } catch (retryError) {
+      if (!isQuotaExceeded(retryError)) {
+        restorePrevious();
+        throw retryError;
+      }
+
+      let saved = false;
+      if (allowAvatarStrip) {
+        for (const threshold of [MAX_AVATAR_LENGTH, 20_000, 0]) {
+          const stripped = stripOversizedAvatars(next, threshold);
+          if (stripped === next) {
+            continue;
+          }
+          next = stripped;
+          payload = JSON.stringify(next);
+          try {
+            window.localStorage.setItem(LIBRARY_KEY, payload);
+            storageCleanupApplied = true;
+            saved = true;
+            break;
+          } catch (stripError) {
+            if (!isQuotaExceeded(stripError)) {
+              restorePrevious();
+              throw stripError;
+            }
+          }
+        }
+      }
+
+      if (!saved) {
+        restorePrevious();
+        throw new Error("storage-quota-exceeded");
+      }
+    }
+  }
+
+  cachedStore = next;
+  cachedRaw = payload;
+  return next;
 };
 
 export const createResumeDocument = (
@@ -117,9 +235,36 @@ export const createResumeDocument = (
 
 /** 首次读取：优先迁移旧的单简历数据，否则生成一份示例简历 */
 export const readLibrary = (language: Language = "zh"): ResumeLibraryStore => {
-  const stored = parseStoredJson(LIBRARY_KEY);
+  const raw = window.localStorage.getItem(LIBRARY_KEY);
+  if (cachedStore && cachedRaw === raw) {
+    return cachedStore;
+  }
+
+  let stored: unknown = null;
+  try {
+    stored = raw ? JSON.parse(raw) : null;
+  } catch {
+    stored = null;
+  }
+
   if (isRecord(stored) && Array.isArray(stored.documents)) {
-    return normalizeStore(stored, language);
+    const normalized = normalizeStore(stored, language);
+    const normalizedRaw = JSON.stringify(normalized);
+
+    if (normalizedRaw !== raw) {
+      try {
+        return persistLibrary(normalized, { allowAvatarStrip: false });
+      } catch {
+        // 存储不可用时保留内存中的稳定数据，避免每次读取都生成新的文档 ID
+        cachedStore = normalized;
+        cachedRaw = raw;
+        return normalized;
+      }
+    }
+
+    cachedStore = normalized;
+    cachedRaw = raw;
+    return normalized;
   }
 
   const legacyData = parseStoredJson(LEGACY_DATA_KEY);
@@ -153,14 +298,16 @@ export const readLibrary = (language: Language = "zh"): ResumeLibraryStore => {
   };
 
   try {
-    persistLibrary(store);
+    const persisted = persistLibrary(store, { allowAvatarStrip: false });
     window.localStorage.removeItem(LEGACY_DATA_KEY);
     window.localStorage.removeItem(LEGACY_UI_KEY);
+    return persisted;
   } catch {
     // 存储不可用时仍返回内存中的数据，保证页面可用
+    cachedStore = store;
+    cachedRaw = raw;
+    return store;
   }
-
-  return store;
 };
 
 export const findResumeDocument = (
@@ -180,8 +327,8 @@ export const addResumeDocument = (
     documents: [document, ...store.documents],
     lastOpenedId: document.id,
   };
-  persistLibrary(next);
-  return { store: next, document };
+  const persisted = persistLibrary(next);
+  return { store: persisted, document };
 };
 
 export const saveResumeDocument = (document: ResumeDocument): ResumeLibraryStore => {
@@ -199,8 +346,7 @@ export const saveResumeDocument = (document: ResumeDocument): ResumeLibraryStore
       itemIndex === index ? document : item,
     ),
   };
-  persistLibrary(next);
-  return next;
+  return persistLibrary(next);
 };
 
 export const renameResumeDocument = (
@@ -217,8 +363,7 @@ export const renameResumeDocument = (
         : document,
     ),
   };
-  persistLibrary(next);
-  return next;
+  return persistLibrary(next);
 };
 
 export const duplicateResumeDocument = (
@@ -245,8 +390,8 @@ export const duplicateResumeDocument = (
     ...store,
     documents: [copy, ...store.documents],
   };
-  persistLibrary(next);
-  return { store: next, document: copy };
+  const persisted = persistLibrary(next);
+  return { store: persisted, document: copy };
 };
 
 export const deleteResumeDocument = (
@@ -259,8 +404,7 @@ export const deleteResumeDocument = (
     documents: store.documents.filter((document) => document.id !== id),
     lastOpenedId: store.lastOpenedId === id ? null : store.lastOpenedId,
   };
-  persistLibrary(next);
-  return next;
+  return persistLibrary(next);
 };
 
 export const markResumeOpened = (id: string): void => {
@@ -337,6 +481,6 @@ export const importLibraryBackup = async (
     documents: [...documents, ...store.documents],
     lastOpenedId: store.lastOpenedId ?? documents[0].id,
   };
-  persistLibrary(next);
-  return { store: next, imported: documents.length };
+  const persisted = persistLibrary(next);
+  return { store: persisted, imported: documents.length };
 };
