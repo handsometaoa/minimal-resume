@@ -1,15 +1,14 @@
-import { useState, type ChangeEvent } from "react";
+import { useState, useRef, type ChangeEvent } from "react";
 import {
   Briefcase,
   FolderKanban,
   GraduationCap,
-  ImageIcon,
   LayoutTemplate,
-  Settings2,
-  Upload,
+  Plus,
   User,
   Wrench,
   X,
+  XCircle,
 } from "lucide-react";
 import { useResumeState } from "../state/resumeState";
 import type {
@@ -24,10 +23,7 @@ import type {
   SectionConfig,
   SkillItem,
 } from "../types";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -35,12 +31,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Slider } from "@/components/ui/slider";
-import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import { editorCopy, type EditorCopy } from "./copy";
 import { CollectionSection } from "./CollectionSection";
 import { LabeledField } from "./LabeledField";
+import { MarkdownTextarea } from "./MarkdownTextarea";
 import { SectionCard } from "./SectionCard";
 
 interface EditorPaneProps {
@@ -64,6 +59,55 @@ const sectionIcons: Record<ManagedSectionId, React.ReactNode> = {
   customSections: <LayoutTemplate className="size-3.5" />,
 };
 
+const AVATAR_MAX_WIDTH = 400;
+const AVATAR_MAX_HEIGHT = 500;
+
+/** 把头像压缩为最长边 400×500 的 JPEG，避免大图撑爆 localStorage */
+const compressAvatar = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const image = new Image();
+
+    image.onload = () => {
+      if (!image.width || !image.height) {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error("empty-image"));
+        return;
+      }
+
+      const scale = Math.min(
+        1,
+        AVATAR_MAX_WIDTH / image.width,
+        AVATAR_MAX_HEIGHT / image.height,
+      );
+      const width = Math.max(1, Math.round(image.width * scale));
+      const height = Math.max(1, Math.round(image.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+
+      if (!context) {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error("canvas-unavailable"));
+        return;
+      }
+
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, width, height);
+      context.drawImage(image, 0, 0, width, height);
+      URL.revokeObjectURL(objectUrl);
+      resolve(canvas.toDataURL("image/jpeg", 0.85));
+    };
+
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error("image-load-failed"));
+    };
+
+    image.src = objectUrl;
+  });
+
 const renderSectionSubtitle = (
   config: SectionConfig,
   resume: ResumeData,
@@ -85,19 +129,53 @@ const renderSectionSubtitle = (
   }
 };
 
-const SettingsSwitch = ({
-  label,
-  checked,
-  onCheckedChange,
+const ClearableSelect = ({
+  value,
+  options,
+  placeholder,
+  clearLabel,
+  onValueChange,
 }: {
-  label: string;
-  checked: boolean;
-  onCheckedChange: (checked: boolean) => void;
+  value: string;
+  options: string[];
+  placeholder: string;
+  clearLabel: string;
+  onValueChange: (value: string) => void;
 }) => (
-  <Label className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
-    <span className="text-xs font-medium text-muted-foreground">{label}</span>
-    <Switch checked={checked} onCheckedChange={onCheckedChange} />
-  </Label>
+  <div className="group relative">
+    <Select value={value} onValueChange={onValueChange}>
+      <SelectTrigger
+        className={cn(
+          "w-full",
+          value &&
+            "[&>svg]:transition-opacity group-hover:[&>svg]:opacity-0 group-has-[.clear-select-button:focus-visible]:[&>svg]:opacity-0 [@media(hover:none)]:[&>svg]:opacity-0",
+        )}
+      >
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {value && !options.includes(value) ? (
+          <SelectItem value={value}>{value}</SelectItem>
+        ) : null}
+        {options.map((option) => (
+          <SelectItem key={option} value={option}>
+            {option}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+    {value ? (
+      <button
+        type="button"
+        onClick={() => onValueChange("")}
+        aria-label={clearLabel}
+        title={clearLabel}
+        className="clear-select-button pointer-events-none absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-full text-muted-foreground opacity-0 transition-opacity hover:text-destructive focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+      >
+        <XCircle className="size-3.5" />
+      </button>
+    ) : null}
+  </div>
 );
 
 export const EditorPane = ({
@@ -114,16 +192,12 @@ export const EditorPane = ({
   const { dispatch } = useResumeState();
   const labels = editorCopy[language];
   const [avatarError, setAvatarError] = useState("");
+  const avatarInputRef = useRef<HTMLInputElement>(null);
 
   const updateProfile =
     (field: keyof ResumeData["profile"]) =>
     (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       dispatch({ type: "update-profile", field, value: event.target.value });
-    };
-
-  const updateThemeField =
-    (field: keyof ResumeData["theme"]) => (value: string | boolean) => {
-      dispatch({ type: "update-theme", field, value });
     };
 
   const bindItem =
@@ -142,28 +216,45 @@ export const EditorPane = ({
       });
     };
 
-  const handleAvatarUpload = (event: ChangeEvent<HTMLInputElement>) => {
+  const updateProfileValue =
+    (field: keyof ResumeData["profile"]) => (value: string) => {
+      dispatch({ type: "update-profile", field, value });
+    };
+
+  const bindItemValue =
+    <T extends EducationItem | ExperienceItem | ProjectItem | SkillItem | CustomSection>(
+      collection: CollectionKey,
+      item: T,
+      field: string,
+    ) =>
+    (value: string) => {
+      dispatch({
+        type: "update-item",
+        collection,
+        id: item.id,
+        field,
+        value,
+      });
+    };
+
+  const handleAvatarUpload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
       setAvatarError(labels.avatarInvalid);
-      event.target.value = "";
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === "string" ? reader.result : "";
-      dispatch({ type: "update-profile", field: "avatarUrl", value: result });
+    try {
+      // 头像只压缩后保存在本地，不保留原始大图，避免 localStorage 配额被占满
+      const avatarUrl = await compressAvatar(file);
+      dispatch({ type: "update-profile", field: "avatarUrl", value: avatarUrl });
       setAvatarError("");
-      event.target.value = "";
-    };
-    reader.onerror = () => {
+    } catch {
       setAvatarError(labels.avatarReadError);
-      event.target.value = "";
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   const clearAvatar = () => {
@@ -171,15 +262,16 @@ export const EditorPane = ({
     setAvatarError("");
   };
 
-  const gridTwo = "grid grid-cols-2 gap-x-3 gap-y-3";
+  const gridTwo = "grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-x-3 sm:gap-y-3";
 
   return (
-    <aside className="app-chrome w-full shrink-0 border-b bg-muted/40 lg:h-full lg:w-[400px] lg:border-r lg:border-b-0 xl:w-[440px] print:hidden">
+    <aside className="app-chrome h-full w-full shrink-0 border-b bg-muted/40 lg:w-[400px] lg:border-r lg:border-b-0 xl:w-[440px] print:hidden">
       {/* grid 而非 flex：滚动容器内 flex 子项会被压缩，grid 行保持自然高度；
+          content-start 防止内容不足一屏时行被拉伸产生留白；
           overflow-anchor:none 禁用浏览器滚动锚定，由 WorkspacePage 显式补偿滚动 */}
       <div
         ref={editorContainerRef}
-        className="grid gap-3 p-3 [overflow-anchor:none] lg:h-full lg:overflow-y-auto"
+        className="scrollbar-subtle grid h-full content-start gap-3 overflow-y-auto p-3 [overflow-anchor:none]"
       >
         {sectionConfigs.map((config, index) => {
           const isProfileSection = config.id === "profile";
@@ -216,6 +308,63 @@ export const EditorPane = ({
                 disableMoveDown
                 hidden={false}
               >
+                <div className="flex flex-col gap-2">
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    aria-label={labels.avatarUpload}
+                    onChange={handleAvatarUpload}
+                  />
+                  <div className="group flex w-full items-center gap-4 rounded-xl border bg-muted/30 px-4 py-3.5 transition-colors hover:border-primary/30 hover:bg-muted/50">
+                    <button
+                      type="button"
+                      onClick={() => avatarInputRef.current?.click()}
+                      className="flex min-w-0 flex-1 items-center gap-4 text-left"
+                    >
+                      <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg">
+                        {resume.profile.avatarUrl ? (
+                          <img
+                            src={resume.profile.avatarUrl}
+                            alt={resume.profile.fullName || "avatar"}
+                            className="size-full object-cover"
+                          />
+                        ) : (
+                          <Plus className="size-5" />
+                        )}
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="text-sm font-semibold">{labels.avatarTitle}</span>
+                        <span className="truncate text-xs text-muted-foreground">
+                          {labels.avatarSubtitle}
+                        </span>
+                      </span>
+                    </button>
+                    <div className="flex shrink-0 items-center gap-3">
+                      {resume.profile.avatarUrl ? (
+                        <button
+                          type="button"
+                          onClick={clearAvatar}
+                          className="flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-destructive"
+                        >
+                          <X className="size-3" />
+                          {labels.avatarDelete}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => avatarInputRef.current?.click()}
+                        className="text-xs font-medium text-primary"
+                      >
+                        {resume.profile.avatarUrl ? labels.avatarChange : labels.avatarAdd}
+                      </button>
+                    </div>
+                  </div>
+                  {avatarError ? (
+                    <small className="text-xs text-destructive">{avatarError}</small>
+                  ) : null}
+                </div>
                 <div className={gridTwo}>
                   <LabeledField label={labels.fullName}>
                     <Input value={resume.profile.fullName} onChange={updateProfile("fullName")} />
@@ -239,15 +388,24 @@ export const EditorPane = ({
                     <Input value={resume.profile.age} onChange={updateProfile("age")} />
                   </LabeledField>
                   <LabeledField label={labels.gender}>
-                    <Input value={resume.profile.gender} onChange={updateProfile("gender")} />
+                    <ClearableSelect
+                      value={resume.profile.gender}
+                      options={labels.genderOptions}
+                      placeholder={labels.selectPlaceholder}
+                      clearLabel={labels.clearField}
+                      onValueChange={updateProfileValue("gender")}
+                    />
                   </LabeledField>
                   <LabeledField label={labels.ethnicity}>
                     <Input value={resume.profile.ethnicity} onChange={updateProfile("ethnicity")} />
                   </LabeledField>
                   <LabeledField label={labels.politicalStatus}>
-                    <Input
+                    <ClearableSelect
                       value={resume.profile.politicalStatus}
-                      onChange={updateProfile("politicalStatus")}
+                      options={labels.politicalStatusOptions}
+                      placeholder={labels.selectPlaceholder}
+                      clearLabel={labels.clearField}
+                      onValueChange={updateProfileValue("politicalStatus")}
                     />
                   </LabeledField>
                   <LabeledField label={labels.currentStatus}>
@@ -256,62 +414,29 @@ export const EditorPane = ({
                       onChange={updateProfile("currentStatus")}
                     />
                   </LabeledField>
-                  <LabeledField label={labels.jobIntent}>
-                    <Input value={resume.profile.jobIntent} onChange={updateProfile("jobIntent")} />
+                  <LabeledField label={labels.preferredCity}>
+                    <Input
+                      value={resume.profile.preferredCity}
+                      onChange={updateProfile("preferredCity")}
+                    />
                   </LabeledField>
+                  <div className="sm:col-span-2">
+                    <LabeledField label={labels.jobIntent}>
+                      <Input
+                        value={resume.profile.jobIntent}
+                        onChange={updateProfile("jobIntent")}
+                      />
+                    </LabeledField>
+                  </div>
                 </div>
-                <LabeledField label={labels.summary} hint={labels.markdownHint}>
-                  <Textarea
+                <LabeledField label={labels.summary}>
+                  <MarkdownTextarea
+                    language={language}
                     rows={5}
                     value={resume.profile.summary}
-                    onChange={updateProfile("summary")}
+                    onValueChange={updateProfileValue("summary")}
                   />
                 </LabeledField>
-                <div className="flex flex-col gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {labels.avatarUpload}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border bg-background px-3 text-xs font-medium shadow-xs transition-colors hover:bg-accent">
-                      <Upload className="size-3.5" />
-                      {labels.avatarUpload}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={handleAvatarUpload}
-                      />
-                    </label>
-                    {resume.profile.avatarUrl ? (
-                      <>
-                        <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded border">
-                          <img
-                            src={resume.profile.avatarUrl}
-                            alt={resume.profile.fullName || "avatar"}
-                            className="size-full object-cover"
-                          />
-                        </span>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={labels.avatarClear}
-                          title={labels.avatarClear}
-                          onClick={clearAvatar}
-                        >
-                          <X className="size-3.5" />
-                        </Button>
-                      </>
-                    ) : (
-                      <span className="flex h-8 w-8 items-center justify-center rounded border border-dashed text-muted-foreground">
-                        <ImageIcon className="size-3.5" />
-                      </span>
-                    )}
-                  </div>
-                  {avatarError ? (
-                    <small className="text-xs text-destructive">{avatarError}</small>
-                  ) : null}
-                </div>
               </SectionCard>
             );
           }
@@ -342,12 +467,13 @@ export const EditorPane = ({
                         onChange={bindItem("education", item, "dateRange")}
                       />
                     </LabeledField>
-                    <div className="col-span-2">
-                      <LabeledField label={labels.details} hint={labels.markdownHint}>
-                        <Textarea
+                    <div className="sm:col-span-2">
+                      <LabeledField label={labels.details}>
+                        <MarkdownTextarea
+                          language={language}
                           rows={4}
                           value={item.details}
-                          onChange={bindItem("education", item, "details")}
+                          onValueChange={bindItemValue("education", item, "details")}
                         />
                       </LabeledField>
                     </div>
@@ -392,11 +518,12 @@ export const EditorPane = ({
                         />
                       </LabeledField>
                     </div>
-                    <LabeledField label={labels.workContent} hint={labels.markdownHint}>
-                      <Textarea
+                    <LabeledField label={labels.workContent}>
+                      <MarkdownTextarea
+                        language={language}
                         rows={5}
                         value={item.content}
-                        onChange={bindItem("experience", item, "content")}
+                        onValueChange={bindItemValue("experience", item, "content")}
                       />
                     </LabeledField>
                   </>
@@ -434,11 +561,12 @@ export const EditorPane = ({
                         <Input value={item.link} onChange={bindItem("projects", item, "link")} />
                       </LabeledField>
                     </div>
-                    <LabeledField label={labels.projectContent} hint={labels.markdownHint}>
-                      <Textarea
+                    <LabeledField label={labels.projectContent}>
+                      <MarkdownTextarea
+                        language={language}
                         rows={5}
                         value={item.content}
-                        onChange={bindItem("projects", item, "content")}
+                        onValueChange={bindItemValue("projects", item, "content")}
                       />
                     </LabeledField>
                   </>
@@ -489,11 +617,12 @@ export const EditorPane = ({
                       onChange={bindItem("customSections", item, "title")}
                     />
                   </LabeledField>
-                  <LabeledField label={labels.customContent} hint={labels.markdownHint}>
-                    <Textarea
+                  <LabeledField label={labels.customContent}>
+                    <MarkdownTextarea
+                      language={language}
                       rows={4}
                       value={item.content}
-                      onChange={bindItem("customSections", item, "content")}
+                      onValueChange={bindItemValue("customSections", item, "content")}
                     />
                   </LabeledField>
                 </>
@@ -503,101 +632,6 @@ export const EditorPane = ({
           );
         })}
 
-        <Card className="gap-0 rounded-lg border py-0">
-          <div className="flex items-center gap-2.5 px-4 py-3">
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
-              <Settings2 className="size-3.5" />
-            </span>
-            <div className="flex flex-col gap-0.5">
-              <span className="text-sm font-semibold">{labels.themeTitle}</span>
-              <span className="text-xs text-muted-foreground">{labels.themeSubtitle}</span>
-            </div>
-          </div>
-          <div className="flex flex-col gap-3 border-t px-4 py-4">
-            <div className={gridTwo}>
-              <LabeledField label={labels.themeColor}>
-                <input
-                  type="color"
-                  value={resume.theme.accentColor}
-                  onChange={(event) => updateThemeField("accentColor")(event.target.value)}
-                  className="h-9 w-full cursor-pointer rounded-md border border-input bg-background px-1"
-                />
-              </LabeledField>
-              <LabeledField label={labels.density}>
-                <Select
-                  value={resume.theme.density}
-                  onValueChange={updateThemeField("density")}
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="compact">{labels.compact}</SelectItem>
-                    <SelectItem value="balanced">{labels.balanced}</SelectItem>
-                    <SelectItem value="airy">{labels.airy}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </LabeledField>
-              <LabeledField label={`${labels.headingSize} · ${resume.theme.headingSize}px`}>
-                <Slider
-                  min={32}
-                  max={44}
-                  step={1}
-                  value={[Number(resume.theme.headingSize)]}
-                  onValueChange={(values) => updateThemeField("headingSize")(String(values[0]))}
-                />
-              </LabeledField>
-              <LabeledField label={`${labels.lineHeight} · ${resume.theme.infoLineHeight}`}>
-                <Slider
-                  min={1.5}
-                  max={2.1}
-                  step={0.05}
-                  value={[Number(resume.theme.infoLineHeight)]}
-                  onValueChange={(values) =>
-                    updateThemeField("infoLineHeight")(String(values[0]))
-                  }
-                />
-              </LabeledField>
-              <LabeledField label={`${labels.sectionSpacing} · ${resume.theme.sectionSpacing}px`}>
-                <Slider
-                  min={12}
-                  max={28}
-                  step={1}
-                  value={[Number(resume.theme.sectionSpacing)]}
-                  onValueChange={(values) =>
-                    updateThemeField("sectionSpacing")(String(values[0]))
-                  }
-                />
-              </LabeledField>
-              <LabeledField label={labels.avatarStyle}>
-                <Select
-                  value={resume.theme.avatarStyle}
-                  onValueChange={updateThemeField("avatarStyle")}
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="square">{labels.square}</SelectItem>
-                    <SelectItem value="rounded">{labels.rounded}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </LabeledField>
-            </div>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <SettingsSwitch
-                label={labels.showAvatar}
-                checked={resume.theme.showAvatar}
-                onCheckedChange={updateThemeField("showAvatar")}
-              />
-              <SettingsSwitch
-                label={labels.showDividers}
-                checked={resume.theme.showDividers}
-                onCheckedChange={updateThemeField("showDividers")}
-              />
-            </div>
-          </div>
-        </Card>
       </div>
     </aside>
   );

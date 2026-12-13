@@ -3,7 +3,6 @@ import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
 import { useResumeState } from "../state/resumeState";
 import type { CollectionKey } from "../types";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { SectionCard, type SectionCardProps } from "./SectionCard";
 
 export interface CollectionSectionProps<T> extends Omit<SectionCardProps, "children"> {
@@ -32,12 +31,19 @@ export const CollectionSection = <T extends { id: string },>({
         {items.map((item, index) => (
           <article
             key={item.id}
-            className="rounded-lg border bg-muted/40 p-3"
+            className="rounded-lg border bg-muted/30 p-3 transition-colors hover:border-border focus-within:border-primary/30"
           >
             <div className="mb-3 flex items-center justify-between gap-2">
-              <strong className="truncate text-xs font-medium text-foreground">
-                {renderItemTitle ? renderItemTitle(item, index) : `${sectionProps.title} ${index + 1}`}
-              </strong>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-background text-[10px] font-semibold tabular-nums text-muted-foreground ring-1 ring-border">
+                  {String(index + 1).padStart(2, "0")}
+                </span>
+                <strong className="truncate text-xs font-medium text-foreground">
+                  {renderItemTitle
+                    ? renderItemTitle(item, index)
+                    : `${sectionProps.title} ${index + 1}`}
+                </strong>
+              </div>
               <div className="flex shrink-0 items-center gap-0.5">
                 <Button
                   type="button"
@@ -84,7 +90,7 @@ export const CollectionSection = <T extends { id: string },>({
         <Button
           type="button"
           variant="outline"
-          className={cn("w-full border-dashed text-xs text-muted-foreground")}
+          className="w-full rounded-lg border-dashed text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-primary"
           onClick={() => dispatch({ type: "add-item", collection })}
         >
           <Plus className="size-3.5" />

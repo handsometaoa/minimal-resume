@@ -1,9 +1,19 @@
 import type { ReactNode } from "react";
 
+export interface MarkdownListItem {
+  text: string;
+  children: MarkdownList | null;
+}
+
+export interface MarkdownList {
+  ordered: boolean;
+  items: MarkdownListItem[];
+}
+
 export type MarkdownBlock =
   | { kind: "heading"; level: 3 | 4 | 5; text: string }
   | { kind: "paragraph"; lines: string[] }
-  | { kind: "list"; items: string[] };
+  | { kind: "list"; ordered: boolean; items: MarkdownListItem[] };
 
 const escapeHtml = (value: string): string =>
   value
@@ -26,12 +36,63 @@ const renderInline = (text: string, key: string): ReactNode => (
   <span key={key} dangerouslySetInnerHTML={{ __html: applyInlineMarkdown(text) }} />
 );
 
+const LIST_LINE_RE = /^(\s*)([-*]|\d+\.)\s+(.*)$/;
+
+interface RawListLine {
+  level: number;
+  ordered: boolean;
+  text: string;
+}
+
+const parseListLine = (line: string): RawListLine | null => {
+  const match = line.match(LIST_LINE_RE);
+  if (!match) {
+    return null;
+  }
+
+  const indent = match[1].replace(/\t/g, "  ").length;
+  return {
+    level: Math.floor(indent / 2),
+    ordered: /\d+\./.test(match[2]),
+    text: match[3],
+  };
+};
+
+/** 把连续的列表行按缩进组装成可嵌套的列表树（2 个空格一层） */
+const buildList = (lines: RawListLine[]): { ordered: boolean; items: MarkdownListItem[] } => {
+  const baseLevel = lines[0]?.level ?? 0;
+  const root: MarkdownList = { ordered: lines[0]?.ordered ?? false, items: [] };
+  const stack: Array<{ level: number; list: MarkdownList }> = [{ level: baseLevel, list: root }];
+
+  lines.forEach((line) => {
+    const level = Math.max(baseLevel, line.level);
+
+    while (stack.length > 1 && level < stack[stack.length - 1].level) {
+      stack.pop();
+    }
+
+    if (level > stack[stack.length - 1].level) {
+      const currentItems = stack[stack.length - 1].list.items;
+      const parent = currentItems[currentItems.length - 1];
+      if (parent) {
+        const childList: MarkdownList = { ordered: line.ordered, items: [] };
+        parent.children = childList;
+        stack.push({ level: stack[stack.length - 1].level + 1, list: childList });
+      }
+    }
+
+    stack[stack.length - 1].list.items.push({ text: line.text, children: null });
+  });
+
+  return { ordered: root.ordered, items: root.items };
+};
+
 /** 将 Markdown 文本解析为结构化块，供流式分页按块/列表项拆分排版 */
 export const parseMarkdown = (value: string): MarkdownBlock[] => {
   const lines = value.replace(/\r\n/g, "\n").split("\n");
   const blocks: MarkdownBlock[] = [];
   let paragraph: string[] = [];
-  let listItems: string[] = [];
+  let rawListLines: RawListLine[] = [];
 
   const flushParagraph = () => {
     if (!paragraph.length) return;
@@ -40,9 +101,10 @@ export const parseMarkdown = (value: string): MarkdownBlock[] => {
   };
 
   const flushList = () => {
-    if (!listItems.length) return;
-    blocks.push({ kind: "list", items: listItems });
-    listItems = [];
+    if (!rawListLines.length) return;
+    const list = buildList(rawListLines);
+    blocks.push({ kind: "list", ordered: list.ordered, items: list.items });
+    rawListLines = [];
   };
 
   lines.forEach((line) => {
@@ -51,6 +113,13 @@ export const parseMarkdown = (value: string): MarkdownBlock[] => {
     if (!trimmed) {
       flushParagraph();
       flushList();
+      return;
+    }
+
+    const listLine = parseListLine(line);
+    if (listLine) {
+      flushParagraph();
+      rawListLines.push(listLine);
       return;
     }
 
@@ -66,13 +135,6 @@ export const parseMarkdown = (value: string): MarkdownBlock[] => {
       return;
     }
 
-    const listMatch = trimmed.match(/^[-*]\s+(.*)$/);
-    if (listMatch) {
-      flushParagraph();
-      listItems.push(listMatch[1]);
-      return;
-    }
-
     flushList();
     paragraph.push(trimmed);
   });
@@ -81,6 +143,15 @@ export const parseMarkdown = (value: string): MarkdownBlock[] => {
   flushList();
 
   return blocks;
+};
+
+const renderList = (list: MarkdownList, key: string): ReactNode => {
+  const Tag = list.ordered ? "ol" : "ul";
+  return (
+    <Tag key={key}>
+      {list.items.map((item, index) => renderMarkdownListItem(item, `${key}-li-${index}`))}
+    </Tag>
+  );
 };
 
 export const renderMarkdownBlock = (block: MarkdownBlock, key: string): ReactNode => {
@@ -97,19 +168,16 @@ export const renderMarkdownBlock = (block: MarkdownBlock, key: string): ReactNod
         />
       );
     case "list":
-      return (
-        <ul key={key}>
-          {block.items.map((item, index) => (
-            <li key={index}>{renderInline(item, `${key}-li-${index}`)}</li>
-          ))}
-        </ul>
-      );
+      return renderList({ ordered: block.ordered, items: block.items }, key);
   }
 };
 
-/** 单个列表项节点，供流式分页把列表按项拆分渲染 */
-export const renderMarkdownListItem = (text: string, key: string): ReactNode => (
-  <li key={key}>{renderInline(text, `${key}-text`)}</li>
+/** 单个列表项节点，供流式分页把列表按项拆分渲染；嵌套列表随父项一起移动 */
+export const renderMarkdownListItem = (item: MarkdownListItem, key: string): ReactNode => (
+  <li key={key}>
+    {renderInline(item.text, `${key}-text`)}
+    {item.children ? renderList(item.children, `${key}-children`) : null}
+  </li>
 );
 
 export const renderMarkdown = (value: string): ReactNode[] =>

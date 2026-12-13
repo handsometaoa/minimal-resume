@@ -9,7 +9,5 @@
 }
 
 .resume-page--minimal .resume-section__marker {
-  width: 32px;
-  height: 2px;
-  background: var(--accent-color);
+  display: none;
 }

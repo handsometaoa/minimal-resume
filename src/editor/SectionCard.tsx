@@ -49,19 +49,26 @@ export const SectionCard = ({
   <Card
     ref={registerEditorSectionRef(sectionId)}
     className={cn(
-      "gap-0 rounded-lg border py-0 transition-all",
+      "gap-0 rounded-xl border bg-card py-0 shadow-xs transition-all",
       hidden && "opacity-55",
-      expanded && !hidden && "border-primary/45 shadow-md shadow-primary/10 ring-1 ring-primary/25",
+      expanded &&
+        !hidden &&
+        "border-primary/40 shadow-lg shadow-primary/5 ring-1 ring-primary/20",
     )}
   >
-    <div className="flex items-center justify-between gap-2 py-1 pl-3 pr-1.5">
+    <div
+      className={cn(
+        "flex items-center justify-between gap-2 rounded-t-xl py-1 pl-3 pr-1.5 transition-colors",
+        expanded && !hidden ? "bg-primary/[0.03]" : "hover:bg-muted/40",
+      )}
+    >
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center gap-2.5 py-2 text-left outline-none"
         onClick={() => onActivate(sectionId)}
       >
         {icon ? (
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-primary/15 to-primary/5 text-primary ring-1 ring-primary/10">
             {icon}
           </span>
         ) : null}
@@ -131,7 +138,7 @@ export const SectionCard = ({
       </div>
     </div>
     {expanded && !hidden ? (
-      <div className="flex flex-col gap-3 border-t px-4 py-4">{children}</div>
+      <div className="flex flex-col gap-3 border-t bg-card px-4 py-4">{children}</div>
     ) : null}
   </Card>
 );

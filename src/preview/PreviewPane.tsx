@@ -1,4 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ZoomIn, ZoomOut } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   parseMarkdown,
   renderMarkdown,
@@ -16,28 +18,17 @@ interface PreviewPaneProps {
   previewContainerRef: React.RefObject<HTMLDivElement | null>;
   orderedSections: SectionConfig[];
   onSectionInteract: (sectionId: PreviewSectionId) => void;
+  /** 移动端切换面板时，只有可见时才测量，避免 display:none 下量出 0 高度 */
+  isActive: boolean;
 }
-
-const densityClassMap = {
-  compact: "density-compact",
-  balanced: "density-balanced",
-  airy: "density-airy",
-} as const;
-
-const densityGapMap = {
-  compact: 8,
-  balanced: 10,
-  airy: 14,
-} as const;
 
 const MM_TO_PX = 96 / 25.4;
 // 页面几何固定为真实打印尺寸（A4），预览只做等比缩放，
 // 保证导出 PDF 时的排版与分页测量完全一致。
 const PAGE_WIDTH_PX = Math.round(210 * MM_TO_PX);
-// 可打印内容高度 297 - 11 - 10 = 276mm，预留 4px 取整/亚像素余量
-const PAGE_CONTENT_HEIGHT_PX = Math.floor(276 * MM_TO_PX) - 4;
 
 const LIST_ITEM_GAP = 4; // .markdown-content li + li 间距
+const ENTRY_GAP = 10; // 经历条目之间的间距
 const ENTRY_PART_GAP = 6; // 经历标题与第一块内容之间（原 resume-entry flex gap）
 const MARKDOWN_BLOCK_GAP = 8; // markdown 块之间（原 markdown-content flex gap）
 
@@ -60,13 +51,19 @@ const SectionBar = ({ title }: { title: string }) => (
   </div>
 );
 
-const InfoRow = ({ items }: { items: string[] }) => (
-  <div className="resume-info-row">
-    {items.filter(Boolean).map((item, index) => (
-      <span key={`${item}-${index}`}>{item}</span>
-    ))}
-  </div>
-);
+const InfoRow = ({ items }: { items: string[] }) => {
+  const visibleItems = items.filter(Boolean);
+  if (!visibleItems.length) {
+    return null;
+  }
+  return (
+    <div className="resume-info-row">
+      {visibleItems.map((item, index) => (
+        <span key={`${item}-${index}`}>{item}</span>
+      ))}
+    </div>
+  );
+};
 
 const EntryHeader = ({
   title,
@@ -97,21 +94,28 @@ export const PreviewPane = ({
   previewContainerRef,
   orderedSections,
   onSectionInteract,
+  isActive,
 }: PreviewPaneProps) => {
   const { profile, theme } = resume;
   const labels = previewCopy[language];
   const themePreset = getThemePreset(theme.themeId);
+  const pageMargin = Number(theme.pageMargin) || 12;
+  // A4 高度减去上下页边距，预留 4px 取整/亚像素余量
+  const pageContentHeight = Math.floor((297 - pageMargin * 2) * MM_TO_PX) - 4;
   const measureLayerRef = useRef<HTMLDivElement>(null);
   const [displayScale, setDisplayScale] = useState(1);
+  const [zoom, setZoom] = useState(1);
   const [blockHeights, setBlockHeights] = useState<Record<string, number>>({});
   const [itemHeights, setItemHeights] = useState<Record<string, number>>({});
+  const effectiveScale = Math.min(1.5, Math.max(0.3, displayScale * zoom));
+  const updateZoom = (delta: number) =>
+    setZoom((current) => Math.min(1.5, Math.max(0.5, Number((current + delta).toFixed(2)))));
 
   const pageClassName = [
     "resume-page",
-    densityClassMap[theme.density],
     `resume-page--${themePreset.id}`,
     `resume-page--avatar-${theme.avatarStyle}`,
-    theme.showDividers ? "resume-page--with-dividers" : "",
+    `resume-page--header-${theme.headerAlign}`,
   ]
     .filter(Boolean)
     .join(" ");
@@ -120,25 +124,63 @@ export const PreviewPane = ({
     () =>
       ({
         "--page-width": `${PAGE_WIDTH_PX}px`,
-        "--page-padding-top": "11mm",
-        "--page-padding-right": "12mm",
-        "--page-padding-bottom": "10mm",
-        "--page-padding-left": "12mm",
+        "--page-padding-top": `${pageMargin}mm`,
+        "--page-padding-right": `${pageMargin}mm`,
+        "--page-padding-bottom": `${pageMargin}mm`,
+        "--page-padding-left": `${pageMargin}mm`,
+        "--body-size": `${theme.baseFontSize}px`,
         "--accent-color": theme.accentColor,
         "--heading-size": `${theme.headingSize}px`,
         "--info-line-height": theme.infoLineHeight,
         "--section-spacing": `${theme.sectionSpacing}px`,
       }) as CSSProperties,
-    [theme.accentColor, theme.headingSize, theme.infoLineHeight, theme.sectionSpacing],
+    [
+      pageMargin,
+      theme.accentColor,
+      theme.baseFontSize,
+      theme.headingSize,
+      theme.infoLineHeight,
+      theme.sectionSpacing,
+    ],
   );
 
   const profileNode = useMemo(
     () => (
       <header className="resume-header">
-        <div className="resume-header__title-block">
-          <div className="resume-header__title-text">
+        <div className="resume-header__main">
+          <div className="resume-header__text">
             <h1>{profile.fullName || labels.profileName}</h1>
-            <p className="resume-header__title">{profile.title || labels.profileTitle}</p>
+            <InfoRow
+              items={[
+                profile.phone ? `${labels.phone}: ${profile.phone}` : "",
+                profile.email ? `${labels.email}: ${profile.email}` : "",
+                profile.location ? `${labels.location}: ${profile.location}` : "",
+              ]}
+            />
+            <InfoRow
+              items={[profile.website ? `${labels.website}: ${profile.website}` : ""]}
+            />
+            <InfoRow
+              items={[
+                profile.age ? `${labels.age}: ${profile.age}` : "",
+                profile.gender ? `${labels.gender}: ${profile.gender}` : "",
+                profile.ethnicity ? `${labels.ethnicity}: ${profile.ethnicity}` : "",
+                profile.politicalStatus
+                  ? `${labels.politicalStatus}: ${profile.politicalStatus}`
+                  : "",
+              ]}
+            />
+            <InfoRow
+              items={[
+                profile.currentStatus ? `${labels.currentStatus}: ${profile.currentStatus}` : "",
+                profile.preferredCity
+                  ? `${labels.preferredCity}: ${profile.preferredCity}`
+                  : "",
+                profile.jobIntent || profile.title
+                  ? `${labels.jobIntent}: ${profile.jobIntent || profile.title}`
+                  : "",
+              ]}
+            />
           </div>
           {theme.showAvatar ? (
             profile.avatarUrl ? (
@@ -148,28 +190,6 @@ export const PreviewPane = ({
             )
           ) : null}
         </div>
-        <InfoRow
-          items={[
-            profile.phone ? `${labels.phone}: ${profile.phone}` : "",
-            profile.email ? `${labels.email}: ${profile.email}` : "",
-            profile.website ? `${labels.website}: ${profile.website}` : "",
-            profile.location ? `${labels.location}: ${profile.location}` : "",
-          ]}
-        />
-        <InfoRow
-          items={[
-            profile.age ? `${labels.age}: ${profile.age}` : "",
-            profile.gender ? `${labels.gender}: ${profile.gender}` : "",
-            profile.ethnicity ? `${labels.ethnicity}: ${profile.ethnicity}` : "",
-            profile.politicalStatus ? `${labels.politicalStatus}: ${profile.politicalStatus}` : "",
-          ]}
-        />
-        <InfoRow
-          items={[
-            profile.currentStatus ? `${labels.currentStatus}: ${profile.currentStatus}` : "",
-            profile.jobIntent ? `${labels.jobIntent}: ${profile.jobIntent}` : "",
-          ]}
-        />
         {profile.summary ? (
           <div className="resume-summary markdown-content">{renderMarkdown(profile.summary)}</div>
         ) : null}
@@ -181,7 +201,6 @@ export const PreviewPane = ({
   const flowBlocks = useMemo<FlowBlock[]>(() => {
     const result: FlowBlock[] = [];
     const sectionGap = Number(theme.sectionSpacing) || 18;
-    const entryGap = densityGapMap[theme.density];
 
     const pushBar = (group: string, sectionId: PreviewSectionId, title: string) => {
       result.push({
@@ -214,11 +233,12 @@ export const PreviewPane = ({
             entryId,
             spaceBefore: i === 0 ? ENTRY_PART_GAP : MARKDOWN_BLOCK_GAP,
             keepWithNext: false,
-            items: mb.items.map((text, idx) => ({
+            items: mb.items.map((item, idx) => ({
               key: `${key}-li-${idx}`,
-              node: renderMarkdownListItem(text, `${key}-li-${idx}`),
+              node: renderMarkdownListItem(item, `${key}-li-${idx}`),
             })),
             itemGap: LIST_ITEM_GAP,
+            listOrdered: mb.ordered,
           });
           return;
         }
@@ -249,7 +269,7 @@ export const PreviewPane = ({
         sectionId,
         entryId,
         node: header,
-        spaceBefore: entryGap,
+        spaceBefore: ENTRY_GAP,
         keepWithNext: true,
       });
       pushContentBlocks(group, sectionId, entryId, content);
@@ -341,7 +361,7 @@ export const PreviewPane = ({
                     <span>{item.detail}</span>
                   </div>
                 ),
-                spaceBefore: entryGap,
+                spaceBefore: ENTRY_GAP,
                 keepWithNext: false,
               });
             });
@@ -358,7 +378,7 @@ export const PreviewPane = ({
     });
 
     return result;
-  }, [orderedSections, resume, labels, profileNode, theme.density, theme.sectionSpacing]);
+  }, [orderedSections, resume, labels, profileNode, theme.sectionSpacing]);
 
   const flowBlockByKey = useMemo(
     () => new Map(flowBlocks.map((block) => [block.key, block])),
@@ -389,6 +409,10 @@ export const PreviewPane = ({
   }, [previewContainerRef]);
 
   useLayoutEffect(() => {
+    if (!isActive) {
+      return;
+    }
+
     const layer = measureLayerRef.current;
     if (!layer) {
       return;
@@ -412,7 +436,7 @@ export const PreviewPane = ({
 
     setBlockHeights(nextBlockHeights);
     setItemHeights(nextItemHeights);
-  }, [pageClassName, pageStyle, profileNode, flowBlocks]);
+  }, [isActive, pageClassName, pageStyle, profileNode, flowBlocks]);
 
   const pages = useMemo(
     () =>
@@ -420,10 +444,9 @@ export const PreviewPane = ({
         blocks: flowBlocks,
         heights: blockHeights,
         itemHeights,
-        maxContentHeight: PAGE_CONTENT_HEIGHT_PX,
-        dividerGap: theme.showDividers ? 2 : 0,
+        maxContentHeight: pageContentHeight,
       }),
-    [blockHeights, flowBlocks, itemHeights, theme.showDividers],
+    [blockHeights, flowBlocks, itemHeights, pageContentHeight],
   );
 
   const renderPiece = (piece: FlowPiece): ReactNode => {
@@ -432,9 +455,10 @@ export const PreviewPane = ({
     }
     const block = flowBlockByKey.get(piece.blockKey);
     const items = (block?.items ?? []).slice(piece.from, piece.to);
+    const ListTag = block?.listOrdered ? "ol" : "ul";
     return (
       <div className="markdown-content">
-        <ul>{items.map((item) => item.node)}</ul>
+        <ListTag>{items.map((item) => item.node)}</ListTag>
       </div>
     );
   };
@@ -443,22 +467,24 @@ export const PreviewPane = ({
     <section className="relative flex min-h-0 min-w-0 flex-1 print:block">
       <div
         ref={previewContainerRef}
-        className="bg-dots min-h-0 w-full flex-1 overflow-y-auto bg-muted/50 px-4 py-6 dark:bg-card/30 lg:px-8 print:overflow-visible print:bg-none print:bg-white print:p-0"
+        className="scrollbar-subtle bg-dots min-h-0 w-full flex-1 overflow-y-auto bg-muted/50 px-4 py-6 dark:bg-card/30 lg:px-8 print:overflow-visible print:bg-none print:bg-white print:p-0"
       >
         <div className="preview-pages mx-auto flex w-fit flex-col items-center gap-8 print:block print:w-auto">
           {pages.map((page, index) => (
             <article
               key={`page-${index}`}
               className="resume-page-sheet"
-              style={{ width: `${PAGE_WIDTH_PX * displayScale}px` }}
+              style={{ width: `${PAGE_WIDTH_PX * effectiveScale}px` }}
             >
-              <div className="resume-page-sheet__meta pb-1 text-[11px] uppercase tracking-[0.12em] text-muted-foreground print:hidden">
-                {buildPageLabel(language, index)}
+              <div className="resume-page-sheet__meta flex justify-center pb-1.5 print:hidden">
+                <span className="rounded-full border bg-card/80 px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground shadow-xs backdrop-blur">
+                  {buildPageLabel(language, index, pages.length)}
+                </span>
               </div>
               <div className="resume-page-frame">
                 <div
                   className={pageClassName}
-                  style={{ ...pageStyle, transform: `scale(${displayScale})` } as CSSProperties}
+                  style={{ ...pageStyle, transform: `scale(${effectiveScale})` } as CSSProperties}
                 >
                   <div className="resume-page__pattern" aria-hidden="true">
                     <span />
@@ -497,18 +523,55 @@ export const PreviewPane = ({
                   )}
                 </div>
               ))}
-              {flowBlocks.map((block) =>
-                (block.items ?? []).map((item) => (
+              {flowBlocks.map((block) => {
+                const ListTag = block.listOrdered ? "ol" : "ul";
+                return (block.items ?? []).map((item) => (
                   <div key={item.key} data-measure-item={item.key} className="resume-block">
                     <div className="markdown-content">
-                      <ul>{item.node}</ul>
+                      <ListTag>{item.node}</ListTag>
                     </div>
                   </div>
-                )),
-              )}
+                ));
+              })}
             </div>
           </div>
         </div>
+      </div>
+
+      {/* 缩放控制：随容器自动适配后再叠加用户缩放 */}
+      <div className="absolute bottom-4 right-4 z-20 flex items-center gap-0.5 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur print:hidden">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="rounded-full"
+          aria-label={labels.zoomOut}
+          title={labels.zoomOut}
+          disabled={zoom <= 0.5}
+          onClick={() => updateZoom(-0.1)}
+        >
+          <ZoomOut className="size-3.5" />
+        </Button>
+        <button
+          type="button"
+          className="min-w-11 rounded-full px-1 py-1 text-center text-[11px] font-medium tabular-nums text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          title={labels.zoomReset}
+          onClick={() => setZoom(1)}
+        >
+          {Math.round(effectiveScale * 100)}%
+        </button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="rounded-full"
+          aria-label={labels.zoomIn}
+          title={labels.zoomIn}
+          disabled={zoom >= 1.5}
+          onClick={() => updateZoom(0.1)}
+        >
+          <ZoomIn className="size-3.5" />
+        </Button>
       </div>
     </section>
   );
