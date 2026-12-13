@@ -30,6 +30,7 @@ import { getThemePreset } from "../lib/themePresets";
 import { createBlankResume } from "../state/resumeData";
 import {
   addResumeDocument,
+  consumeStorageCleanup,
   deleteResumeDocument,
   downloadLibraryBackup,
   duplicateResumeDocument,
@@ -75,6 +76,7 @@ interface LibraryCopy {
   deleteError: string;
   renameError: string;
   createError: string;
+  storageCleanup: string;
 }
 
 const copy: Record<Language, LibraryCopy> = {
@@ -113,6 +115,8 @@ const copy: Record<Language, LibraryCopy> = {
     deleteError: "删除失败，请重试。",
     renameError: "重命名失败，请重试。",
     createError: "创建失败，请重试。",
+    storageCleanup:
+      "浏览器存储空间不足，已移除超大头像以释放空间。请重新上传头像，上传时会自动压缩。",
   },
   en: {
     eyebrow: "Resume library",
@@ -149,6 +153,8 @@ const copy: Record<Language, LibraryCopy> = {
     deleteError: "Could not delete. Please try again.",
     renameError: "Could not rename. Please try again.",
     createError: "Could not create the resume. Please try again.",
+    storageCleanup:
+      "Browser storage was full. An oversized avatar was removed to free space. Please upload it again; uploads are compressed automatically.",
   },
 };
 
@@ -277,6 +283,12 @@ export const ResumesPage = ({ language }: { language: Language }) => {
     );
   }, [library.lastOpenedId, sortedDocuments]);
 
+  const notifyStorageCleanup = () => {
+    if (consumeStorageCleanup()) {
+      toast.warning(labels.storageCleanup);
+    }
+  };
+
   const handleCreate = (values: NewResumeValues) => {
     const theme = getThemePreset(values.themeId).values;
     const data =
@@ -291,6 +303,7 @@ export const ResumesPage = ({ language }: { language: Language }) => {
       );
       setLibrary(store);
       setNewDialogOpen(false);
+      notifyStorageCleanup();
       navigate(`/workspace/${created.id}`);
     } catch {
       toast.error(labels.createError);
@@ -309,6 +322,7 @@ export const ResumesPage = ({ language }: { language: Language }) => {
     }
     try {
       setLibrary(renameResumeDocument(renameTarget.id, renameValue, language));
+      notifyStorageCleanup();
       setRenameTarget(null);
     } catch {
       toast.error(labels.renameError);
@@ -319,6 +333,7 @@ export const ResumesPage = ({ language }: { language: Language }) => {
     try {
       const { store } = duplicateResumeDocument(target.id, language);
       setLibrary(store);
+      notifyStorageCleanup();
       toast.success(labels.duplicateSuccess);
     } catch {
       toast.error(labels.duplicateError);
@@ -331,6 +346,7 @@ export const ResumesPage = ({ language }: { language: Language }) => {
     }
     try {
       setLibrary(deleteResumeDocument(deleteTarget.id, language));
+      notifyStorageCleanup();
       toast.success(labels.deleteSuccess);
     } catch {
       toast.error(labels.deleteError);
@@ -361,6 +377,7 @@ export const ResumesPage = ({ language }: { language: Language }) => {
     try {
       const { store, imported } = await importLibraryBackup(file, language);
       setLibrary(store);
+      notifyStorageCleanup();
       toast.success(labels.importSuccess(imported));
     } catch {
       toast.error(labels.importError);
