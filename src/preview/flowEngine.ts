@@ -70,30 +70,25 @@ const FALLBACK_ITEM_HEIGHT = 24;
 export const packFlowPages = (input: PackInput): FlowPage[] => {
   const { blocks, heights, itemHeights, maxContentHeight } = input;
 
-  const barByGroup = new Map<string, FlowBlock>();
   const headerByEntry = new Map<string, FlowBlock>();
   blocks.forEach((block) => {
-    if (block.kind === "section-bar") barByGroup.set(block.group, block);
     if (block.kind === "entry-header") headerByEntry.set(block.entryId, block);
   });
 
   const pages: FlowPage[] = [{ pieces: [], height: 0 }];
   let cur = pages[0];
   let lastWasBar = false;
-  let lastGroup = "";
 
   const startNewPage = () => {
     cur = { pieces: [], height: 0 };
     pages.push(cur);
     lastWasBar = false;
-    lastGroup = "";
   };
 
-  const pushPiece = (piece: FlowPiece, height: number, isBar: boolean, group: string) => {
+  const pushPiece = (piece: FlowPiece, height: number, isBar: boolean) => {
     cur.pieces.push(piece);
     cur.height += piece.spaceBefore + height;
     lastWasBar = isBar;
-    if (isBar) lastGroup = group;
   };
 
   const placeNode = (
@@ -106,7 +101,6 @@ export const packFlowPages = (input: PackInput): FlowPage[] => {
       { type: "node", key: `${block.key}@p${pages.length}-${cur.pieces.length}`, sectionId: block.sectionId, node, spaceBefore: sb },
       height,
       block.kind === "section-bar",
-      block.group,
     );
   };
 
@@ -123,21 +117,11 @@ export const packFlowPages = (input: PackInput): FlowPage[] => {
       },
       height,
       false,
-      block.group,
     );
   };
 
-  // 内容跨页时，在新页顶部补齐模块栏与经历标题，保持上下文
+  // 内容跨页时，在新页顶部补齐经历标题；模块栏只在模块开始处显示一次
   const placeRepeatHeader = (block: FlowBlock) => {
-    const barBlock = barByGroup.get(block.group);
-    if (barBlock && lastGroup !== block.group) {
-      placeNode(
-        barBlock,
-        barBlock.node,
-        0,
-        heights[barBlock.key] ?? FALLBACK_BLOCK_HEIGHT,
-      );
-    }
     const headerBlock = headerByEntry.get(block.entryId);
     if (headerBlock) {
       placeNode(headerBlock, headerBlock.node, 0, heights[headerBlock.key] ?? FALLBACK_BLOCK_HEIGHT);
