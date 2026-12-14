@@ -28,6 +28,7 @@ export interface PreviewCopy {
   zoomIn: string;
   zoomOut: string;
   zoomReset: string;
+  clickAgainToEdit: string;
 }
 
 export const previewCopy: Record<Language, PreviewCopy> = {
@@ -59,6 +60,7 @@ export const previewCopy: Record<Language, PreviewCopy> = {
     zoomIn: "放大",
     zoomOut: "缩小",
     zoomReset: "恢复适应宽度",
+    clickAgainToEdit: "再次点击编辑",
   },
   en: {
     phone: "Phone",
@@ -88,6 +90,7 @@ export const previewCopy: Record<Language, PreviewCopy> = {
     zoomIn: "Zoom in",
     zoomOut: "Zoom out",
     zoomReset: "Fit to width",
+    clickAgainToEdit: "Click again to edit",
   },
 };
 
