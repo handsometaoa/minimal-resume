@@ -1,6 +1,15 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import {
   parseMarkdown,
   renderMarkdown,
@@ -34,6 +43,27 @@ const MARKDOWN_BLOCK_GAP = 8; // markdown 块之间（原 markdown-content flex 
 
 const FALLBACK_BLOCK_HEIGHT = 40;
 const FALLBACK_ITEM_HEIGHT = 24;
+
+interface PageSectionGroup {
+  key: string;
+  sectionId: PreviewSectionId;
+  pieces: FlowPiece[];
+}
+
+// 同一页上连续的同模块块归为一组，整组共用一张虚线选中框；
+// 跨页的模块会在每页各自成组，因此选中后每页都能看到框选范围。
+const groupPagePieces = (pieces: FlowPiece[]): PageSectionGroup[] => {
+  const groups: PageSectionGroup[] = [];
+  pieces.forEach((piece) => {
+    const last = groups[groups.length - 1];
+    if (last && last.sectionId === piece.sectionId) {
+      last.pieces.push(piece);
+      return;
+    }
+    groups.push({ key: piece.key, sectionId: piece.sectionId, pieces: [piece] });
+  });
+  return groups;
+};
 
 // offsetHeight 不含外边距，测量时一并计入，保证与真实占位一致
 const measureHeightWithMargins = (element: HTMLElement | null): number | null => {
@@ -107,9 +137,55 @@ export const PreviewPane = ({
   const [zoom, setZoom] = useState(1);
   const [blockHeights, setBlockHeights] = useState<Record<string, number>>({});
   const [itemHeights, setItemHeights] = useState<Record<string, number>>({});
+  // 预览区的两段式交互：首次点击框选模块，再次点击才定位到编辑区
+  const [selectedSectionId, setSelectedSectionId] = useState<PreviewSectionId | null>(null);
   const effectiveScale = Math.min(1.5, Math.max(0.3, displayScale * zoom));
   const updateZoom = (delta: number) =>
     setZoom((current) => Math.min(1.5, Math.max(0.5, Number((current + delta).toFixed(2)))));
+
+  const handleSectionClick =
+    (sectionId: PreviewSectionId) => (event: React.MouseEvent<HTMLDivElement>) => {
+      // 拖选简历文本时不触发模块交互，避免复制内容时误展开编辑区
+      const textSelection = window.getSelection();
+      if (textSelection && !textSelection.isCollapsed) {
+        return;
+      }
+
+      event.stopPropagation();
+
+      if (selectedSectionId === sectionId) {
+        onSectionInteract(sectionId);
+        return;
+      }
+
+      setSelectedSectionId(sectionId);
+    };
+
+  const handlePreviewClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!selectedSectionId) {
+      return;
+    }
+    // 点击纸张空白处取消框选
+    if ((event.target as HTMLElement).closest("[data-preview-section]")) {
+      return;
+    }
+    setSelectedSectionId(null);
+  };
+
+  useEffect(() => {
+    if (!selectedSectionId) {
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSelectedSectionId(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedSectionId]);
 
   const pageClassName = [
     "resume-page",
@@ -449,6 +525,38 @@ export const PreviewPane = ({
     [blockHeights, flowBlocks, itemHeights, pageContentHeight],
   );
 
+  const pageGroups = useMemo(
+    () => pages.map((page) => groupPagePieces(page.pieces)),
+    [pages],
+  );
+
+  // 跨页模块只在第一段框选处显示“再次点击编辑”提示，避免每页重复出现
+  const selectedAnchorKey = useMemo(() => {
+    if (!selectedSectionId) {
+      return null;
+    }
+    for (const groups of pageGroups) {
+      const anchor = groups.find((group) => group.sectionId === selectedSectionId);
+      if (anchor) {
+        return anchor.key;
+      }
+    }
+    return null;
+  }, [pageGroups, selectedSectionId]);
+
+  // 模块内容清空、隐藏或删除后，清除已失效的框选状态
+  useEffect(() => {
+    if (!selectedSectionId) {
+      return;
+    }
+    const stillExists = pageGroups.some((groups) =>
+      groups.some((group) => group.sectionId === selectedSectionId),
+    );
+    if (!stillExists) {
+      setSelectedSectionId(null);
+    }
+  }, [pageGroups, selectedSectionId]);
+
   const renderPiece = (piece: FlowPiece): ReactNode => {
     if (piece.type === "node") {
       return piece.node;
@@ -468,9 +576,10 @@ export const PreviewPane = ({
       <div
         ref={previewContainerRef}
         className="scrollbar-subtle bg-dots min-h-0 w-full flex-1 overflow-y-auto bg-muted/50 px-4 py-6 dark:bg-card/30 lg:px-8 print:overflow-visible print:bg-none print:bg-white print:p-0"
+        onClick={handlePreviewClick}
       >
         <div className="preview-pages mx-auto flex w-fit flex-col items-center gap-8 print:block print:w-auto">
-          {pages.map((page, index) => (
+          {pages.map((_page, index) => (
             <article
               key={`page-${index}`}
               className="resume-page-sheet"
@@ -492,17 +601,35 @@ export const PreviewPane = ({
                     <span />
                   </div>
 
-                  {page.pieces.map((piece) => (
-                    <div
-                      key={piece.key}
-                      className="resume-block"
-                      style={{ marginTop: piece.spaceBefore }}
-                      data-section-id={piece.sectionId}
-                      onPointerDown={() => onSectionInteract(piece.sectionId)}
-                    >
-                      {renderPiece(piece)}
-                    </div>
-                  ))}
+                  {(pageGroups[index] ?? []).map((group) => {
+                    const isSelected = selectedSectionId === group.sectionId;
+                    return (
+                      <div
+                        key={group.key}
+                        className={cn(
+                          "resume-section-group",
+                          isSelected && "resume-section-group--selected",
+                        )}
+                        data-preview-section={group.sectionId}
+                        onClick={handleSectionClick(group.sectionId)}
+                      >
+                        {group.pieces.map((piece) => (
+                          <div
+                            key={piece.key}
+                            className="resume-block"
+                            style={{ marginTop: piece.spaceBefore }}
+                          >
+                            {renderPiece(piece)}
+                          </div>
+                        ))}
+                        {isSelected && group.key === selectedAnchorKey ? (
+                          <div className="resume-section-group__hint">
+                            {labels.clickAgainToEdit}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </article>

@@ -188,6 +188,39 @@
   cursor: pointer;
 }
 
+/* ---- 预览模块选中框：首次点击框选，再次点击进入编辑 ---- */
+
+/* 包裹层不加 display/overflow，让首块的 margin-top 正常折叠到外层，
+   使框选范围从模块栏本身开始，而不是把上方模块间距也框进去 */
+.resume-section-group {
+  position: relative;
+}
+
+.resume-section-group--selected::after {
+  content: "";
+  position: absolute;
+  inset: -8px -10px;
+  z-index: 3;
+  border: 1.5px dashed var(--primary);
+  border-radius: 12px;
+  pointer-events: none;
+}
+
+.resume-section-group__hint {
+  position: absolute;
+  top: -9px;
+  right: 10px;
+  z-index: 4;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .resume-section__bar {
   display: flex;
   align-items: center;
@@ -385,4 +418,9 @@
 
   .resume-page__pattern { display: none; }
   .resume-block { break-inside: avoid; }
+  /* 选中框与提示只服务于屏幕交互，不进入导出 PDF */
+  .resume-section-group--selected::after,
+  .resume-section-group__hint {
+    display: none !important;
+  }
 }
